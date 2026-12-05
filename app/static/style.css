@@ -68,3 +68,29 @@ dialog.modal{border:1px solid var(--bd);border-radius:var(--r2);padding:0;backgr
 @media(prefers-reduced-motion:reduce){*,::before,::after{animation:none!important;transition:none!important}}
 .btn.wide{width:100%}
 [hidden]{display:none!important}
+/* ماژول کارت‌های حافظه (Anki-مانند) — بدون style درون‌خطی چون CSP آن را مسدود می‌کند */
+.ak-decks{display:grid;gap:10px}
+.ak-deck{display:grid;grid-template-columns:minmax(0,1fr) auto auto;gap:10px 16px;align-items:center;padding:14px 16px}
+.ak-deck h3{overflow-wrap:anywhere}
+.ak-cnt{display:flex;gap:14px;font-variant-numeric:tabular-nums;font-weight:700}
+.ak-cnt span{display:grid;justify-items:center;line-height:1.3;min-width:44px}.ak-cnt small{font-weight:400;color:var(--mut);font-size:.72rem}
+.ak-n{color:#2f6fe0}.ak-l{color:var(--err)}.ak-r{color:var(--ok)}.ak-z{opacity:.35}
+[data-theme=dark] .ak-n{color:#7fb0ff}
+@media(max-width:640px){.ak-deck{grid-template-columns:minmax(0,1fr) auto}.ak-deck .ak-acts{grid-column:1/-1}}
+.ak-top{display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap}
+.ak-stage{min-height:min(52dvh,420px);display:grid;align-content:center;gap:18px;text-align:center;padding:26px 20px}
+.ak-face{font-size:1.35rem;line-height:2;white-space:pre-wrap;overflow-wrap:anywhere}
+.ak-face.ans{border-top:1px dashed var(--bd);padding-top:16px;color:var(--tx)}
+.ak-hole{display:inline-block;padding:0 8px;border-radius:8px;background:var(--pri-s);color:var(--pri);font-weight:700}
+.ak-hit{display:inline-block;padding:0 8px;border-radius:8px;background:var(--ok-s);color:var(--ok);font-weight:700}
+.ak-rate{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:8px}
+.ak-rate .btn{flex-direction:column;gap:0;min-height:58px;line-height:1.5}.ak-rate small{font-weight:400;font-size:.74rem;opacity:.85}
+.ak-rate .again{background:var(--err);color:#fff}.ak-rate .hard{background:var(--warn-s);color:var(--warn);border-color:var(--warn)}
+.ak-rate .good{background:var(--ok);color:#fff}.ak-rate .easy{background:var(--pri);color:var(--pri-tx)}
+[data-theme=dark] .ak-rate .again,[data-theme=dark] .ak-rate .good{color:#06150f}
+.ak-days{display:grid;grid-template-columns:repeat(7,1fr);gap:8px;align-items:end;min-height:150px}
+.ak-day{display:grid;gap:4px;justify-items:center;align-content:end;height:150px}.ak-day i{display:block;width:100%;max-width:34px;border-radius:6px 6px 0 0;background:var(--pri);min-height:3px}
+.ak-day i.h0{height:3%}.ak-day i.h1{height:15%}.ak-day i.h2{height:30%}.ak-day i.h3{height:45%}.ak-day i.h4{height:60%}.ak-day i.h5{height:75%}.ak-day i.h6{height:88%}.ak-day i.h7{height:100%}
+.ak-drop{border:2px dashed var(--bd);border-radius:var(--r2);padding:22px;text-align:center;display:grid;gap:6px;justify-items:center;cursor:pointer}.ak-drop:hover,.ak-drop.on{border-color:var(--pri);background:var(--pri-s)}
+.ak-tags{direction:ltr;text-align:start}
+.ak-clip{max-width:34ch;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}

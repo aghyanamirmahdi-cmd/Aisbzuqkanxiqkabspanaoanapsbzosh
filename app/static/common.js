@@ -10,7 +10,7 @@ export function h(tag, attrs = {}, ...kids) {
   return e;
 }
 const P = { // مسیرهای آیکن ۲۴×۲۴ (خطی)
-  star: 'M6 6h12v12H6z M12 2l10 10-10 10L2 12z', home: 'M3 11l9-8 9 8 M5 10v10h5v-6h4v6h5V10', note: 'M6 3h9l4 4v14H6z M14 3v5h5 M9 13h6 M9 17h6',
+  check: 'M5 12l5 5 9-10', star: 'M6 6h12v12H6z M12 2l10 10-10 10L2 12z', home: 'M3 11l9-8 9 8 M5 10v10h5v-6h4v6h5V10', note: 'M6 3h9l4 4v14H6z M14 3v5h5 M9 13h6 M9 17h6',
   file: 'M14 3H6v18h12V7z M14 3v4h4', bell: 'M6 16v-5a6 6 0 0112 0v5l2 2H4z M10 21h4', activity: 'M3 12h4l3-8 4 16 3-8h4',
   settings: 'M4 7h10 M18 7h2 M4 17h2 M10 17h10 M14 4v6 M6 14v6', out: 'M9 4H5v16h4 M16 8l4 4-4 4 M20 12H9', search: 'M11 4a7 7 0 100 14 7 7 0 000-14z M20 20l-4-4',
   sun: 'M12 8a4 4 0 100 8 4 4 0 000-8z M12 2v2 M12 20v2 M2 12h2 M20 12h2 M5 5l1.5 1.5 M17.5 17.5L19 19 M5 19l1.5-1.5 M17.5 6.5L19 5',
