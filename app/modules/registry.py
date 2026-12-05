@@ -1,0 +1,20 @@
+"""Module Registry: فقط ماژول‌هایی که پیاده‌سازی واقعی در کد دارند قابل فعال‌سازی‌اند.
+افزودن ماژول جدید = نوشتن پکیج در app/modules/impl + افزودن کلید به IMPLEMENTATIONS.
+هیچ کد دلخواه یا eval اجرا نمی‌شود."""
+from sqlalchemy import select
+from sqlalchemy.orm import Session
+from .models import Module
+
+IMPLEMENTATIONS = {
+    "study": dict(name="فضای آموزشی", icon="🎓", category="education",
+                  description="فلش‌کارت با روش لایتنر برای مرور هوشمند", route="/m/study", is_paid=False),
+    "tools": dict(name="ابزارهای متن", icon="🛠️", category="tools",
+                  description="آمار متن، تبدیل ارقام فارسی/انگلیسی و پاکسازی فاصله‌ها", route="/m/tools", is_paid=False),
+}
+
+
+def seed_builtin(db: Session) -> None:
+    for key, meta in IMPLEMENTATIONS.items():
+        if not db.scalar(select(Module.id).where(Module.key == key)):
+            db.add(Module(key=key, is_active=True, **meta))
+    db.commit()

@@ -1,0 +1,140 @@
+import logging
+from contextlib import asynccontextmanager
+from pathlib import Path
+
+from fastapi import Depends, FastAPI, Request
+from fastapi.responses import FileResponse, JSONResponse
+from fastapi.staticfiles import StaticFiles
+from sqlalchemy import select, text
+from starlette.middleware.sessions import SessionMiddleware
+
+from app import models_registry  # noqa: F401
+from app.admin.router import router as admin_router
+from app.auth.router import router as auth_router
+from app.core import db as dbm
+from app.core.config import get_settings
+from app.core.deps import csrf_protect
+from app.core.models import ErrorLog
+from app.core.security import hash_password
+from app.files.router import router as files_router
+from app.modules.impl import study, tools
+from app.modules.registry import seed_builtin
+from app.modules.router import admin_router as modules_admin_router, router as modules_router
+from app.notifications.router import router as notif_router
+from app.subscriptions.router import router as subs_router
+from app.users.models import OWNER, User
+from app.users.router import router as users_router
+
+log = logging.getLogger("platform")
+STATIC = Path(__file__).parent / "static"
+
+
+def run_migrations(url: str) -> None:
+    from alembic import command
+    from alembic.config import Config
+    cfg = Config(str(Path(__file__).parent.parent / "alembic.ini"))
+    cfg.set_main_option("script_location", str(Path(__file__).parent.parent / "migrations"))
+    command.upgrade(cfg, "head")
+
+
+def bootstrap(s) -> None:
+    db = dbm.SessionLocal()
+    try:
+        seed_builtin(db)
+        if s.owner_email and s.owner_password and not db.scalar(select(User.id).where(User.role == OWNER)):
+            if len(s.owner_password) < 12:
+                raise RuntimeError("OWNER_PASSWORD must be >= 12 chars")
+            db.add(User(email=s.owner_email, name="مالک پلتفرم", role=OWNER,
+                        password_hash=hash_password(s.owner_password)))
+            db.commit()
+            log.warning("Owner account created for %s", s.owner_email)
+        elif not db.scalar(select(User.id).where(User.role == OWNER)):
+            log.warning("No owner exists. Set OWNER_EMAIL and OWNER_PASSWORD once.")
+    finally:
+        db.close()
+
+
+@asynccontextmanager
+async def lifespan(app: FastAPI):
+    s = get_settings()
+    if dbm.get_engine() is None:
+        dbm.init_engine(s.database_url)
+    if s.run_migrations:
+        run_migrations(s.database_url)
+    elif s.database_url.startswith("sqlite"):
+        dbm.Base.metadata.create_all(dbm.get_engine())
+    bootstrap(s)
+    yield
+
+
+def create_app() -> FastAPI:
+    s = get_settings()
+    s.validate()
+    app = FastAPI(title="Platform", lifespan=lifespan, dependencies=[Depends(csrf_protect)],
+                  docs_url=None if s.is_prod else "/docs", redoc_url=None, openapi_url=None if s.is_prod else "/openapi.json")
+    app.add_middleware(SessionMiddleware, secret_key=s.secret_key, https_only=s.is_prod, same_site="lax",
+                       max_age=14 * 24 * 3600, session_cookie="sid")
+
+    @app.middleware("http")
+    async def headers(request: Request, call_next):
+        r = await call_next(request)
+        r.headers.update({
+            "X-Content-Type-Options": "nosniff", "X-Frame-Options": "DENY", "Referrer-Policy": "same-origin",
+            "Content-Security-Policy": "default-src 'self'; img-src 'self' https: data:; frame-ancestors 'none'"
+                                       if not request.url.path.startswith("/docs") else ""})
+        if not r.headers["Content-Security-Policy"]:
+            del r.headers["Content-Security-Policy"]
+        return r
+
+    @app.exception_handler(Exception)
+    async def unhandled(request: Request, exc: Exception):
+        log.exception("unhandled")
+        try:
+            db = dbm.SessionLocal()
+            db.add(ErrorLog(path=request.url.path[:255], message=f"{type(exc).__name__}: {exc}"[:2000]))
+            db.commit(); db.close()
+        except Exception:
+            pass
+        return JSONResponse({"detail": "خطای داخلی سرور"}, status_code=500)
+
+    @app.get("/health", include_in_schema=False)
+    def health():
+        with dbm.get_engine().connect() as c:
+            c.execute(text("select 1"))
+        return {"status": "ok"}
+
+    for r in (auth_router, users_router, modules_router, modules_admin_router, subs_router, files_router,
+              notif_router, admin_router, study.router, tools.router):
+        app.include_router(r)
+
+    app.mount("/static", StaticFiles(directory=STATIC), name="static")
+
+    @app.get("/", include_in_schema=False)
+    def index():
+        return FileResponse(STATIC / "index.html")
+
+    @app.get("/admin", include_in_schema=False)
+    def admin_page(request: Request):
+        # صفحه فقط برای مالک سرو می‌شود؛ امنیت واقعی در API است
+        db = dbm.SessionLocal()
+        try:
+            u = db.get(User, request.session.get("uid") or 0)
+            if not u or u.role != OWNER or not u.is_active:
+                return JSONResponse({"detail": "یافت نشد"}, status_code=404)
+        finally:
+            db.close()
+        return FileResponse(STATIC / "admin.html")
+
+    return app
+
+
+_app = None
+
+
+def __getattr__(name):  # uvicorn app.main:app → ساخت lazy تا import در تست‌ها بدون env هم ممکن باشد
+    global _app
+    if name == "app":
+        if _app is None:
+            _app = create_app()
+        return _app
+    raise AttributeError(name)
