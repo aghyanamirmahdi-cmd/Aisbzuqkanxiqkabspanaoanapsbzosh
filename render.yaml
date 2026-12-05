@@ -1,6 +1,6 @@
 databases:
   - name: platform-db
-    plan: basic-256mb
+    plan: free
     databaseName: platform
     user: platform
 
@@ -8,21 +8,20 @@ services:
   - type: web
     name: platform
     runtime: docker
-    plan: starter          # Persistent Disk روی پلن رایگان در دسترس نیست
+    plan: free
     healthCheckPath: /health
-    disk:
-      name: files
-      mountPath: /data
-      sizeGB: 5
+    autoDeployTrigger: commit
     envVars:
       - key: APP_ENV
         value: production
       - key: RUN_MIGRATIONS
         value: "1"
       - key: STORAGE_BACKEND
-        value: local
-      - key: FILES_DIR
-        value: /data/files
+        value: db            # فایل‌ها داخل PostgreSQL؛ بدون دیسک دائمی
+      - key: MAX_UPLOAD_MB
+        value: "10"
+      - key: USER_QUOTA_MB
+        value: "50"
       - key: SECRET_KEY
         generateValue: true
       - key: DATABASE_URL
@@ -30,6 +29,6 @@ services:
           name: platform-db
           property: connectionString
       - key: OWNER_EMAIL
-        sync: false         # در داشبورد Render وارد شود
+        sync: false
       - key: OWNER_PASSWORD
         sync: false

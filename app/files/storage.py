@@ -45,6 +45,44 @@ class S3Storage:
         self.c.delete_object(Bucket=self.bucket, Key=key)
 
 
+class DbStorage:
+    """ذخیره فایل‌ها در PostgreSQL؛ مناسب سرویس رایگان Render. برای حجم زیاد از S3 استفاده کنید."""
+
+    def put(self, key, data):
+        from app.core.db import SessionLocal
+        from .models import FileBlob
+        db = SessionLocal()
+        try:
+            db.merge(FileBlob(key=key, data=data))
+            db.commit()
+        finally:
+            db.close()
+
+    def get(self, key):
+        from app.core.db import SessionLocal
+        from .models import FileBlob
+        db = SessionLocal()
+        try:
+            b = db.get(FileBlob, key)
+            if not b:
+                raise FileNotFoundError(key)
+            return bytes(b.data)
+        finally:
+            db.close()
+
+    def delete(self, key):
+        from app.core.db import SessionLocal
+        from .models import FileBlob
+        db = SessionLocal()
+        try:
+            b = db.get(FileBlob, key)
+            if b:
+                db.delete(b)
+                db.commit()
+        finally:
+            db.close()
+
+
 _storage = None
 
 
@@ -52,7 +90,12 @@ def get_storage():
     global _storage
     if _storage is None:
         s = get_settings()
-        _storage = S3Storage(s) if s.storage_backend == "s3" else LocalStorage(s.files_dir)
+        if s.storage_backend == "s3":
+            _storage = S3Storage(s)
+        elif s.storage_backend == "db":
+            _storage = DbStorage()
+        else:
+            _storage = LocalStorage(s.files_dir)
     return _storage
 
 

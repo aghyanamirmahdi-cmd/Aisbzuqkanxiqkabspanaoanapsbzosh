@@ -42,3 +42,13 @@ def test_notifications_targeting(owner, user_a, user_b):
     owner.post("/api/admin/notifications", json={"title": "only-a", "user_id": ida})
     assert {n["title"] for n in user_a.get("/api/notifications").json()} == {"all", "only-a"}
     assert {n["title"] for n in user_b.get("/api/notifications").json()} == {"all"}
+
+
+def test_db_storage_backend(user_a, user_b, monkeypatch):
+    from app.files.storage import reset_storage
+    monkeypatch.setenv("STORAGE_BACKEND", "db"); reset_storage()
+    fid = user_a.post("/api/files", files={"file": ("b.bin", b"\x00\x01data", "application/octet-stream")}).json()["id"]
+    assert user_a.get(f"/api/files/{fid}/download").content == b"\x00\x01data"
+    assert user_b.get(f"/api/files/{fid}/download").status_code == 404
+    assert user_a.delete(f"/api/files/{fid}").status_code == 204
+    reset_storage()

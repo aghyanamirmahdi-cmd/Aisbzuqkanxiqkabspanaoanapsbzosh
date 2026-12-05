@@ -21,7 +21,7 @@ python -m venv .venv && source .venv/bin/activate
 pip install -r requirements-dev.txt
 pytest                                   # تست‌ها (SQLite درون‌حافظه)
 export SECRET_KEY=$(python -c "import secrets;print(secrets.token_urlsafe(48))")
-export DATABASE_URL=postgresql://user:pass@localhost:5432/platform
+export DATABASE_URL=postgresql://user:pass@localhost:5432/platform STORAGE_BACKEND=db
 export OWNER_EMAIL=you@example.com OWNER_PASSWORD='یک-رمز-قوی-حداقل-۱۲-کاراکتر'
 export RUN_MIGRATIONS=1 FILES_DIR=./data/files
 uvicorn app.main:app --reload
@@ -29,17 +29,18 @@ uvicorn app.main:app --reload
 مالک پس از اولین استارت ساخته می‌شود (فقط اگر هنوز مالکی نباشد). بعد از آن `OWNER_PASSWORD` را از Environment حذف کنید.
 پنل سازنده: `/admin` (برای غیرمالک 404 برمی‌گرداند و API هم مستقل از آن محافظت می‌شود).
 
-## استقرار روی Render
-1. پروژه را در GitHub push کنید (فایل `.env` هرگز commit نشود).
-2. Render → **New → Blueprint** → ریپو را انتخاب کنید؛ `render.yaml` دیتابیس، سرویس Docker و دیسک دائمی `/data` را می‌سازد.
-3. در Environment دو مقدار `OWNER_EMAIL` و `OWNER_PASSWORD` را دستی وارد کنید (`SECRET_KEY` و `DATABASE_URL` خودکار هستند).
-4. پس از Deploy، `/health` باید `{"status":"ok"}` بدهد؛ Migration هنگام استارت اجرا می‌شود (`RUN_MIGRATIONS=1`).
-5. با حساب مالک وارد شوید، رمز را عوض کنید و `OWNER_PASSWORD` را حذف کنید.
+## استقرار روی Render (پلن رایگان)
+1. پروژه را در GitHub بگذارید (`.env` هرگز commit نشود).
+2. Render → **New → Blueprint** → ریپو را انتخاب کنید؛ `render.yaml` سرویس وب Docker و PostgreSQL رایگان را می‌سازد.
+3. در Environment سرویس، `OWNER_EMAIL` و `OWNER_PASSWORD` (حداقل ۱۲ کاراکتر) را دستی وارد کنید.
+4. پس از Deploy، `/health` باید `{"status":"ok"}` بدهد؛ Migration هنگام استارت اجرا می‌شود.
+5. با حساب مالک وارد شوید، رمز را عوض کنید و `OWNER_PASSWORD` را از Environment حذف کنید.
 
-**نکات صادقانه:**
-- Persistent Disk روی پلن رایگان Render وجود ندارد. برای پلن رایگان از `STORAGE_BACKEND=s3` با Cloudflare R2/S3/MinIO استفاده کنید (متغیرهای `S3_*`).
-- پلن رایگان Render سرویس را Sleep می‌کند و endpoint سلامت جلوی آن را نمی‌گیرد؛ دیتابیس رایگان هم منقضی می‌شود. برای محصول واقعی پلن پولی لازم است.
-- Rate limit درون‌پردازشی است؛ با چند instance باید به Redis منتقل شود.
+**محدودیت‌های پلن رایگان (شرایط فعلی را در داشبورد Render چک کنید):**
+- سرویس پس از مدتی بی‌کاری Sleep می‌شود و اولین درخواست بعدی چند ده ثانیه طول می‌کشد. `/health` جلوی Sleep را نمی‌گیرد.
+- دیتابیس رایگان محدودیت حجم و عمر دارد؛ از آن بکاپ بگیرید (`pg_dump`) یا به پلن پولی ارتقا دهید.
+- فایل‌ها با `STORAGE_BACKEND=db` داخل همان دیتابیس ذخیره می‌شوند (سقف ۱۰MB هر فایل و ۵۰MB هر کاربر)؛ دیسک موقت استفاده نمی‌شود. برای حجم بیشتر `STORAGE_BACKEND=s3` با `S3_*`.
+- Rate limit درون‌پردازشی است و با چند instance باید به Redis منتقل شود.
 
 ## افزودن ماژول جدید
 1. پکیج/فایل در `app/modules/impl/` با router و مدل‌های خودش (و `require_module("key")` روی همه endpointها).
