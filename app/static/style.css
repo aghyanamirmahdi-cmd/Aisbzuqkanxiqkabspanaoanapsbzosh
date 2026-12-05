@@ -1,6 +1,6 @@
 /* سیستم طراحی مشترک کاربر و مالک — توکن‌ها در :root؛ پنل مالک با data-app=admin رنگ تاکیدی جدا دارد */
-@font-face{font-family:Vazirmatn;font-weight:400;font-display:swap;src:local("Vazirmatn"),url(/static/fonts/Vazirmatn-Regular.woff2) format("woff2")}
-@font-face{font-family:Vazirmatn;font-weight:700;font-display:swap;src:local("Vazirmatn Bold"),url(/static/fonts/Vazirmatn-Bold.woff2) format("woff2")}
+@font-face{font-family:Vazirmatn;font-weight:400;font-display:swap;src:local("Vazirmatn"),local("Vazirmatn Regular")}
+@font-face{font-family:Vazirmatn;font-weight:700;font-display:swap;src:local("Vazirmatn Bold"),local("Vazirmatn-Bold")}
 :root{--bg:#f3f5f4;--sf:#fff;--sf2:#e9eeed;--tx:#14201f;--mut:#566766;--bd:#d5dedc;--pri:#0b6e6a;--pri-h:#095a57;--pri-s:#dcf0ee;--pri-tx:#fff;--err:#b42318;--err-s:#fdeceb;--ok:#13795b;--ok-s:#def5ec;--warn:#8a5200;--warn-s:#fcefd6;--sh:0 1px 2px rgba(11,40,38,.06),0 6px 20px -8px rgba(11,40,38,.18);
 --f:Vazirmatn,"Noto Sans Arabic",Tahoma,system-ui,sans-serif;--r1:10px;--r2:18px;--r3:12px;color-scheme:light}
 :root[data-theme=dark]{--bg:#0c1211;--sf:#141c1b;--sf2:#1d2827;--tx:#e6efed;--mut:#9db0ad;--bd:#2b3a38;--pri:#4cc9c0;--pri-h:#7ad9d2;--pri-s:#11302e;--pri-tx:#06211f;--err:#ff8f84;--err-s:#3b1917;--ok:#58d6a6;--ok-s:#123226;--warn:#f0b04a;--warn-s:#33270f;--sh:0 1px 2px rgba(0,0,0,.4),0 8px 24px -10px rgba(0,0,0,.6);color-scheme:dark}
