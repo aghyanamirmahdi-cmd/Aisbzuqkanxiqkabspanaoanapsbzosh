@@ -31,6 +31,7 @@ function authView(mode = 'login') {
 }
 
 const VIEWS = {}; let cur = 'home', gen = 0;
+const leaving = [], onLeave = f => leaving.push(f);   // پاک‌سازی ماژول‌ها هنگام خروج از صفحه
 async function start() {
   shell.onTheme = t => api('PATCH', '/api/me/settings', { theme: t });
   sh = shell({ brand: 'پلتفرم من', groups: [], bottom: [] }); root.replaceChildren(sh.el);
@@ -39,13 +40,14 @@ async function start() {
 async function refreshDash() {
   dash = await api('GET', '/api/me/dashboard'); mods = dash.modules;
   const own = state.user.role === 'owner', run = async () => { await api('POST', '/api/auth/logout'); location.reload(); };
-  const ms = mods.filter(m => m.access && VIEWS['m:' + m.key]).map(m => ({ key: 'm:' + m.key, icon: m.key === 'study' ? 'cap' : 'tool', label: m.name }));
+  const ms = mods.filter(m => m.access && VIEWS['m:' + m.key]).map(m => ({ key: 'm:' + m.key, icon: m.key === 'study' ? 'cap' : m.key === 'mindtrack' ? 'activity' : 'tool', label: m.name }));
   const core = [{ key: 'home', icon: 'home', label: 'داشبورد' }, { key: 'notes', icon: 'note', label: 'یادداشت‌ها' }, { key: 'files', icon: 'file', label: 'فایل‌ها' }, { key: 'notifs', icon: 'bell', label: 'اعلان‌ها', badge: dash.unread }];
   sh.rebuild([{ items: core }, ms.length ? { title: 'ماژول‌ها', items: ms } : { items: [] }, { title: 'حساب', items: [{ key: 'activity', icon: 'activity', label: 'فعالیت‌ها' }, { key: 'settings', icon: 'settings', label: 'تنظیمات' }] }],
     core, [{ icon: 'moon', label: 'حالت تاریک/روشن', run: async () => sh.themeBtn.click() }, ...(own ? [{ href: '/admin', icon: 'shield', label: 'پنل سازنده' }] : []), { icon: 'out', label: 'خروج', run }]);
   sh.mark(cur);
 }
 async function route() {
+  for (const f of leaving.splice(0)) { try { f(); } catch (_) { /* ignore */ } }
   const my = ++gen; cur = decodeURIComponent(location.hash.slice(1)) || 'home'; if (!VIEWS[cur]) cur = 'home';
   sh.main.replaceChildren(h('div', { class: 'sk card' })); sh.mark(cur);
   await load(sh.main, async () => { await refreshDash(); return dash; }, d => {
@@ -152,6 +154,13 @@ VIEWS['m:study'] = main => {
     await api('POST', '/api/m/study/cards', { front: f.value.trim(), back: bk.value.trim() }); f.value = bk.value = ''; toast('کارت اضافه شد'); await refresh(); }) }, h('h3', {}, 'کارت جدید'), h('p'), h('div', { class: 'grid two' }, ff, fb), h('button', { class: 'btn', type: 'submit' }, ico('plus'), 'افزودن')), list);
   rev.append(h('div', { class: 'sk line' }));
   const run = () => refresh().catch(e => rev.replaceChildren(errorState(e, run))); run();
+};
+
+VIEWS['m:mindtrack'] = main => {
+  const wrap = h('div', {}, h('div', { class: 'sk line' }), h('span', { class: 'sr' }, 'در حال بارگذاری…'));
+  const run = () => import('/static/mindtrack/mindtrack.js').then(m => m.mount(wrap, { userName: state.user.name, isOwner: state.user.role === 'owner', onLeave }))
+    .catch(e => wrap.replaceChildren(errorState(e, () => { wrap.replaceChildren(h('div', { class: 'sk line' })); run(); })));
+  main.append(wrap); run();
 };
 
 VIEWS['m:tools'] = main => {

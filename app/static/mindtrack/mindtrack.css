@@ -1,0 +1,85 @@
+/* MINDTRACK AI — استایل ماژول (داخل Shadow DOM، بدون انیمیشن/ترنزیشن/افکت متحرک) */
+:host{display:block;
+  --bg:#e9f3e8;--card:#fff;--cs:#fbfdfa;--ink:#1b2d24;--mut:#5a7266;--line:rgba(47,111,85,.22);--ac:#2b7a55;--ac2:#dcefe0;--gold:#d9a62e;--warn:#b45309;--bad:#b91c1c;--ok:#15803d;--shadow:0 4px 16px rgba(30,85,55,.08);
+  color:var(--ink);font-size:15px;line-height:1.7;font-family:inherit}
+:host([data-theme=dark]){--bg:#081713;--card:#142c27;--cs:#10261f;--ink:#e8f3ec;--mut:#9ab6a8;--line:rgba(120,205,165,.2);--ac:#5fd6a0;--ac2:#14352d;--gold:#f0c24f;--warn:#fbbf24;--bad:#f87171;--ok:#4ade80;--shadow:0 4px 16px rgba(0,0,0,.35)}
+*{box-sizing:border-box}
+button,input,select,textarea{font:inherit;color:inherit}
+:focus-visible{outline:2px solid var(--ac);outline-offset:2px}
+
+/* ناوبری داخلی ماژول: نوار تب افقی */
+nav{display:flex;align-items:center;gap:4px;overflow-x:auto;padding:6px;margin-bottom:16px;background:var(--card);border:1px solid var(--line);border-radius:18px;box-shadow:var(--shadow)}
+nav button{display:flex;align-items:center;white-space:nowrap;text-align:start;background:none;border:0;padding:6px 12px 6px 10px;border-radius:12px;cursor:pointer;color:var(--mut)}
+nav button:hover{background:var(--ac2)}
+nav button.on{background:var(--ac2);color:var(--ac);font-weight:600;box-shadow:inset 0 -3px 0 var(--gold)}
+#sv{display:flex;justify-content:flex-end;min-height:22px;margin-bottom:4px}
+#savestat{font-size:12px;color:var(--mut)}
+#savestat.err{color:var(--bad)}
+#savestat button{padding:2px 8px;border:1px solid var(--line);border-radius:99px;font-size:12px;color:var(--bad);margin-inline-start:6px}
+
+main{display:block;min-width:0}
+h2{margin:0 0 14px;font-size:22px;font-weight:800;color:var(--ink)}
+h2::after{content:"";display:block;width:46px;height:3px;border-radius:3px;margin-top:6px;background:linear-gradient(90deg,var(--ac),var(--gold))}
+dialog h2::after{display:none}
+h3{margin:0 0 8px;font-size:16px}
+p{margin:0 0 8px}
+.mut{color:var(--mut);font-size:13px}
+
+/* آیکن‌های دوتونه */
+.ic{flex:none;display:inline-flex;align-items:center;justify-content:center;width:30px;height:30px;margin-inline-end:8px;border-radius:10px}
+.ic>svg:first-child{width:20px;height:20px}
+nav button.on .ic{background:linear-gradient(135deg,var(--ac),#3f9a6c);color:#fff}
+:host([data-theme=dark]) nav button.on .ic{color:#04201a;background:linear-gradient(135deg,#7be8b6,#3bb98a)}
+.ic svg .f{fill:currentColor;fill-opacity:.16}
+.ic svg .gd{stroke:var(--gold);fill:var(--gold);fill-opacity:.32}
+.ic svg .gs{stroke:var(--gold)}
+.ic svg .gdot{fill:var(--gold);stroke:none}
+
+.card{background:var(--card);border:1px solid var(--line);border-radius:18px;padding:16px;margin-bottom:14px;box-shadow:var(--shadow);position:relative}
+.card:has(table){overflow-x:auto}
+details.card summary{cursor:pointer}
+.grid{display:grid;gap:12px;grid-template-columns:repeat(auto-fit,minmax(150px,1fr))}
+.grid>.card{margin-bottom:0}
+.grid+.card,.grid+h3{margin-top:14px}
+.f{display:grid;gap:0 12px;grid-template-columns:repeat(auto-fit,minmax(170px,1fr))}
+.row{display:flex;gap:8px;flex-wrap:wrap;align-items:center}
+.sp{justify-content:space-between}
+.stat b{display:block;font-size:28px;line-height:1.35;background:linear-gradient(135deg,var(--ac),var(--gold));-webkit-background-clip:text;background-clip:text;color:transparent}
+.stat span{color:var(--mut);font-size:13px}
+.pct-hi{color:var(--ok);font-weight:700}.pct-lo{color:var(--warn)}
+
+.btn{background:linear-gradient(135deg,#3b9468,#2a6e50);color:#fff;border:0;border-radius:99px;padding:8px 18px;cursor:pointer;box-shadow:0 2px 8px rgba(30,90,60,.2)}
+:host([data-theme=dark]) .btn{background:linear-gradient(135deg,#6fe0ae,#3bb98a);color:#04201a}
+.btn.ghost{background:none;border:1px solid var(--line);color:var(--ink);box-shadow:none}
+.btn.ghost:hover,.recbtn:hover{border-color:var(--ac);background:var(--ac2)}
+.btn.bad{background:var(--bad);color:#fff}
+.btn.sm{padding:3px 11px;font-size:13px}
+.btn:disabled{opacity:.55;cursor:default}
+.recbtn{font-size:12px;padding:3px 10px;border-radius:99px;border:1px solid var(--line);background:none;cursor:pointer}
+.recbtn.on{background:var(--ac2);color:var(--ac)}
+
+label{display:block;font-size:13px;color:var(--mut);margin-bottom:8px}
+input,select,textarea{width:100%;background:var(--bg);border:1px solid var(--line);border-radius:12px;padding:7px 10px}
+input[type=checkbox],input[type=radio]{width:auto}
+input:focus,select:focus,textarea:focus{outline:2px solid var(--ac);outline-offset:1px}
+
+table{width:100%;border-collapse:collapse}
+td,th{padding:7px 6px;border-bottom:1px solid var(--line);text-align:start;font-size:14px}
+td .row{flex-wrap:wrap}
+.bar{height:8px;border-radius:6px;background:var(--line);overflow:hidden}
+.bar i{display:block;height:100%;border-radius:6px;background:linear-gradient(90deg,var(--ac),#9bd24f)}
+.bar.good i{background:linear-gradient(90deg,#2b9a63,#8fd14f 70%,#d9e65a)}
+.bar.low i{background:linear-gradient(90deg,#b9a56f,#cdbf93)}
+.tag{display:inline-block;font-size:12px;padding:1px 8px;border-radius:99px;background:var(--ac2);color:var(--ac);border:1px solid var(--line)}
+.tag.ok{background:var(--ac2);color:var(--ok)}
+.tag.warn{background:#fef3c7;color:#92400e}
+.tag.bad{background:#fee2e2;color:var(--bad)}
+:host([data-theme=dark]) .tag.warn{background:#3b2f0b;color:var(--warn)}
+:host([data-theme=dark]) .tag.bad{background:#3a1517}
+.timer{font-size:54px;font-weight:800;text-align:center;direction:ltr}
+canvas{display:block;width:100%;height:200px}
+
+dialog{border:1px solid var(--line);border-radius:20px;background:var(--cs);color:var(--ink);width:min(560px,94vw);max-height:90vh;overflow:auto;padding:18px}
+dialog::backdrop{background:rgba(8,30,20,.5)}
+
+@media(max-width:760px){.timer{font-size:44px}.f{grid-template-columns:1fr}}

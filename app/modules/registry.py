@@ -10,6 +10,8 @@ IMPLEMENTATIONS = {
                   description="فلش‌کارت با روش لایتنر برای مرور هوشمند", route="/m/study", is_paid=False),
     "tools": dict(name="ابزارهای متن", icon="🛠️", category="tools",
                   description="آمار متن، تبدیل ارقام فارسی/انگلیسی و پاکسازی فاصله‌ها", route="/m/tools", is_paid=False),
+    "mindtrack": dict(name="مایندتَرک", icon="🧠", category="education",
+                      description="همراه هوشمند مطالعه: برنامه‌ریزی هفتگی، مرور فاصله‌دار، تایمر مطالعه و تحلیل رفتار", route="/m/mindtrack", is_paid=False),
 }
 
 

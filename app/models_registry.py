@@ -3,6 +3,7 @@ from app.core import models as _core  # noqa
 from app.users import models as _users  # noqa
 from app.modules import models as _modules  # noqa
 from app.modules.impl import study as _study  # noqa
+from app.modules.impl import mindtrack as _mindtrack  # noqa
 from app.subscriptions import models as _subs  # noqa
 from app.files import models as _files  # noqa
 from app.notifications import models as _notif  # noqa
