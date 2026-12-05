@@ -8,7 +8,9 @@ class Settings:
         g = os.environ.get
         self.env = g("APP_ENV", "development")
         self.secret_key = g("SECRET_KEY", "")
-        self.database_url = g("DATABASE_URL", "")
+        self.data_dir = g("DATA_DIR", "./data")
+        # بدون DATABASE_URL: فایل SQLite محلی (روی Render رایگان با هر Restart/Deploy پاک می‌شود)
+        self.database_url = g("DATABASE_URL", "") or "sqlite+pysqlite:///" + os.path.abspath(os.path.join(self.data_dir, "app.db"))
         self.owner_email = (g("OWNER_EMAIL", "") or "").strip().lower()
         self.owner_password = g("OWNER_PASSWORD", "")
         self.run_migrations = g("RUN_MIGRATIONS", "0").lower() in ("1", "true", "yes")
@@ -30,8 +32,8 @@ class Settings:
     def validate(self) -> None:
         if len(self.secret_key) < 32:
             raise RuntimeError("SECRET_KEY must be set (>= 32 chars).")
-        if not self.database_url:
-            raise RuntimeError("DATABASE_URL must be set.")
+        if self.database_url.startswith("sqlite") and ":memory:" not in self.database_url and not self.database_url.endswith("://"):
+            os.makedirs(self.data_dir, exist_ok=True)
 
 
 def get_settings() -> Settings:

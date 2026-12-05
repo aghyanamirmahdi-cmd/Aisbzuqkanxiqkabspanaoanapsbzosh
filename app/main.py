@@ -59,10 +59,10 @@ async def lifespan(app: FastAPI):
     s = get_settings()
     if dbm.get_engine() is None:
         dbm.init_engine(s.database_url)
-    if s.run_migrations:
-        run_migrations(s.database_url)
-    elif s.database_url.startswith("sqlite"):
+    if s.database_url.startswith("sqlite"):
         dbm.Base.metadata.create_all(dbm.get_engine())
+    elif s.run_migrations:
+        run_migrations(s.database_url)
     bootstrap(s)
     yield
 

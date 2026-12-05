@@ -1,33 +1,20 @@
-databases:
-  - name: platform-db
-    plan: free
-    databaseName: platform
-    user: platform
-
 services:
   - type: web
     name: platform
     runtime: docker
     plan: free
     healthCheckPath: /health
-    autoDeployTrigger: commit
     envVars:
       - key: APP_ENV
         value: production
-      - key: RUN_MIGRATIONS
-        value: "1"
       - key: STORAGE_BACKEND
-        value: db            # فایل‌ها داخل PostgreSQL؛ بدون دیسک دائمی
+        value: db            # فایل‌ها داخل همان فایل SQLite
       - key: MAX_UPLOAD_MB
         value: "10"
       - key: USER_QUOTA_MB
         value: "50"
       - key: SECRET_KEY
         generateValue: true
-      - key: DATABASE_URL
-        fromDatabase:
-          name: platform-db
-          property: connectionString
       - key: OWNER_EMAIL
         sync: false
       - key: OWNER_PASSWORD

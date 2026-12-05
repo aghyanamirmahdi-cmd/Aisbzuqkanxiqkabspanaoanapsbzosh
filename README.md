@@ -29,6 +29,9 @@ uvicorn app.main:app --reload
 مالک پس از اولین استارت ساخته می‌شود (فقط اگر هنوز مالکی نباشد). بعد از آن `OWNER_PASSWORD` را از Environment حذف کنید.
 پنل سازنده: `/admin` (برای غیرمالک 404 برمی‌گرداند و API هم مستقل از آن محافظت می‌شود).
 
+## ⚠️ حالت بدون دیتابیس خارجی
+اگر `DATABASE_URL` تنظیم نشود، برنامه از فایل SQLite در `DATA_DIR` استفاده می‌کند. روی Render رایگان این فایل با هر Restart، Sleep یا Deploy پاک می‌شود (کاربران، فایل‌ها و یادداشت‌ها). برای ماندگاری `DATABASE_URL` را به PostgreSQL وصل کنید.
+
 ## استقرار روی Render (پلن رایگان)
 1. پروژه را در GitHub بگذارید (`.env` هرگز commit نشود).
 2. Render → **New → Blueprint** → ریپو را انتخاب کنید؛ `render.yaml` سرویس وب Docker و PostgreSQL رایگان را می‌سازد.
