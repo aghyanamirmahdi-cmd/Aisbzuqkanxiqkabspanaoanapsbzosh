@@ -20,6 +20,13 @@ services:
       - key: OWNER_PASSWORD
         sync: false
       # SMART SCREEN: وب هرگز مدل بارگذاری نمی‌کند. worker جاسازی‌شده فقط import و lexical_only را اجرا می‌کند.
+      # اتصال دوطرفهٔ سایت ↔ ربات (جلوگیری از خوابیدن). BOT_LINK_SECRET را در هر دو طرف یکسان بگذارید (حداقل ۲۴ کاراکتر).
+      - key: BOT_LINK_SECRET
+        sync: false
+      - key: BOT_PUBLIC_URL        # آدرس عمومی سرور کوچک ربات، مثل https://my-bot.onrender.com (اختیاری)
+        sync: false
+      - key: BOT_LINK_INTERVAL_SECONDS
+        value: "240"
       - key: SMART_SCREEN_WORKER_ENABLED
         value: "1"
       - key: SMART_SCREEN_MAX_FILE_MB

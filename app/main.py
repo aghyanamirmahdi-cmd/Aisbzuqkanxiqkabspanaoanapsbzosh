@@ -13,6 +13,8 @@ from app import models_registry  # noqa: F401
 from app.admin.router import router as admin_router
 from app.admin.user_management import router as user_management_router
 from app.auth.router import router as auth_router
+from app.botlink import service as botlink_service
+from app.botlink.router import admin_router as botlink_admin_router, router as botlink_router
 from app.core import db as dbm
 from app.core.config import get_settings
 from app.core.deps import csrf_protect
@@ -107,9 +109,12 @@ async def lifespan(app: FastAPI):
     if ss_cfg().worker_enabled:
         from app.modules.impl.smart_screen.worker import start_embedded
         emb = start_embedded()
+    link = botlink_service.start_background()
     yield
     if emb:
         emb[1].set()
+    if link:
+        link[1].set()
 
 
 def create_app() -> FastAPI:
@@ -150,7 +155,8 @@ def create_app() -> FastAPI:
         return {"status": "ok"}
 
     for r in (auth_router, users_router, modules_router, modules_admin_router, subs_router, files_router,
-              notif_router, admin_router, user_management_router, mindtrack.router, anki.router, smart_screen_router, study_space_router, question_bank_router):
+              notif_router, admin_router, user_management_router, mindtrack.router, anki.router, smart_screen_router, study_space_router, question_bank_router,
+              botlink_router, botlink_admin_router):
         app.include_router(r)
 
     app.mount("/static", StaticFiles(directory=STATIC), name="static")

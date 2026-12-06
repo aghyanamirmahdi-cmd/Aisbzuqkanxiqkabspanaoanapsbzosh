@@ -28,6 +28,16 @@ class Settings:
         self.telegram_storage_enabled = g("TELEGRAM_STORAGE_ENABLED", "false").lower() in ("1", "true", "yes")
         self.telegram_api_base_url = g("TELEGRAM_API_BASE_URL", "https://api.telegram.org")
         self.payment_provider = g("PAYMENT_PROVIDER", "none")
+        # ── اتصال دوطرفهٔ سایت ↔ ربات (keep-alive) ──
+        self.bot_link_enabled = g("BOT_LINK_ENABLED", "true").lower() in ("1", "true", "yes")
+        self.bot_link_secret = g("BOT_LINK_SECRET", "")
+        self.bot_public_url = (g("BOT_PUBLIC_URL", "") or "").strip().rstrip("/")
+        # آدرس عمومی خود سایت؛ روی Render مقدار RENDER_EXTERNAL_URL خودکار ست می‌شود
+        self.public_base_url = ((g("PUBLIC_BASE_URL", "") or g("RENDER_EXTERNAL_URL", "")) or "").strip().rstrip("/")
+        try:
+            self.bot_link_interval = max(60, int(g("BOT_LINK_INTERVAL_SECONDS", "240")))
+        except ValueError:
+            self.bot_link_interval = 240
 
     @property
     def is_prod(self) -> bool:
