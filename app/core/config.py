@@ -23,6 +23,10 @@ class Settings:
         self.s3_region = g("S3_REGION", "auto")
         self.s3_key = g("S3_ACCESS_KEY_ID", "")
         self.s3_secret = g("S3_SECRET_ACCESS_KEY", "")
+        self.telegram_bot_token = g("TELEGRAM_BOT_TOKEN", "")
+        self.telegram_storage_chat_id = g("TELEGRAM_STORAGE_CHAT_ID", "")
+        self.telegram_storage_enabled = g("TELEGRAM_STORAGE_ENABLED", "false").lower() in ("1", "true", "yes")
+        self.telegram_api_base_url = g("TELEGRAM_API_BASE_URL", "https://api.telegram.org")
         self.payment_provider = g("PAYMENT_PROVIDER", "none")
 
     @property

@@ -1,4 +1,5 @@
 import logging
+import os
 from contextlib import asynccontextmanager
 from pathlib import Path
 
@@ -77,6 +78,26 @@ async def lifespan(app: FastAPI):
             for name, ddl in additions.items():
                 if name not in columns:
                     conn.exec_driver_sql(f"ALTER TABLE users ADD COLUMN {name} {ddl}")
+            file_columns = {c["name"] for c in inspect(conn).get_columns("files")}
+            file_additions = {
+                "storage_backend": "VARCHAR(20)",
+                "telegram_file_id": "VARCHAR(512)",
+                "telegram_file_unique_id": "VARCHAR(256)",
+                "telegram_chat_id": "VARCHAR(128)",
+                "telegram_message_id": "BIGINT",
+                "telegram_file_size": "BIGINT",
+                "sha256": "VARCHAR(64)",
+            }
+            for name, ddl in file_additions.items():
+                if name not in file_columns:
+                    conn.exec_driver_sql(f"ALTER TABLE files ADD COLUMN {name} {ddl}")
+            legacy_backend = os.environ.get("LEGACY_STORAGE_BACKEND", s.storage_backend).strip().lower()
+            pending_files = conn.exec_driver_sql("SELECT COUNT(*) FROM files WHERE storage_backend IS NULL").scalar() or 0
+            if s.storage_backend == "telegram" and pending_files and "LEGACY_STORAGE_BACKEND" not in os.environ:
+                raise RuntimeError("Set LEGACY_STORAGE_BACKEND to the previous backend before switching STORAGE_BACKEND to telegram")
+            if legacy_backend not in ("local", "db", "s3"):
+                raise RuntimeError("LEGACY_STORAGE_BACKEND must be local, db, or s3")
+            conn.exec_driver_sql("UPDATE files SET storage_backend = ? WHERE storage_backend IS NULL", (legacy_backend,))
     elif s.run_migrations:
         run_migrations(s.database_url)
     bootstrap(s)

@@ -299,7 +299,13 @@ def remove_file(fid: int, request: Request, owner: User = Depends(require_owner)
     f = db.get(FileRecord, fid)
     if not f:
         raise HTTPException(404, "فایل یافت نشد")
-    get_storage().delete(f.storage_key)
+    backend = f.storage_backend
+    if backend == "telegram":
+        from app.files.telegram import TelegramStorage
+        try: TelegramStorage().delete(f.telegram_message_id)
+        except Exception: pass
+    else:
+        get_storage(backend).delete(f.storage_key)
     audit(db, owner, "file.admin_delete", f"{f.user_id}:{f.id}", request=request)
     db.delete(f); db.commit()
 
@@ -353,3 +359,55 @@ def put_setting(key: str, body: SettingIn, request: Request, owner: User = Depen
     audit(db, owner, "setting.update", key, {"value": body.value}, request)
     db.commit()
     return {key: body.value}
+
+
+@router.get("/storage/telegram/status")
+def telegram_storage_status(owner: User = Depends(require_owner), db: Session = Depends(get_db)):
+    from app.core.config import get_settings as settings_loader
+    s = settings_loader()
+    runtime = db.get(Setting, "telegram_storage_enabled")
+    runtime_enabled = bool(runtime.value.get("v", True)) if runtime else True
+    return {"enabled": bool(s.telegram_storage_enabled and runtime_enabled),
+            "environment_enabled": bool(s.telegram_storage_enabled), "backend_selected": bool(s.telegram_storage_enabled and runtime_enabled),
+            "token_configured": bool(s.telegram_bot_token), "chat_configured": bool(s.telegram_storage_chat_id),
+            "api_base_url": s.telegram_api_base_url}
+
+
+class TelegramEnabledIn(BaseModel):
+    enabled: bool
+
+
+@router.put("/storage/telegram/enabled")
+def set_telegram_storage_enabled(body: TelegramEnabledIn, request: Request,
+                                owner: User = Depends(require_owner), db: Session = Depends(get_db)):
+    from app.core.config import get_settings as settings_loader
+    if body.enabled and not settings_loader().telegram_storage_enabled:
+        raise HTTPException(400, "برای فعال‌سازی، ابتدا TELEGRAM_STORAGE_ENABLED=true را در محیط سرور تنظیم کنید")
+    row = db.get(Setting, "telegram_storage_enabled") or Setting(key="telegram_storage_enabled")
+    row.value = {"v": body.enabled}
+    db.add(row)
+    audit(db, owner, "setting.update", "telegram_storage_enabled", {"enabled": body.enabled}, request)
+    db.commit()
+    return {"enabled": body.enabled}
+
+
+@router.post("/storage/telegram/test")
+def telegram_storage_test(owner: User = Depends(require_owner)):
+    from app.files.telegram import TelegramStorage, TelegramStorageError
+    try:
+        service = TelegramStorage()
+        me = service.get_me()
+        chat = service.test_chat()
+        return {"ok": True, "bot": me.get("username") or me.get("first_name"),
+                "chat_title": chat.get("title") or chat.get("username") or str(chat.get("id"))}
+    except TelegramStorageError as exc:
+        raise HTTPException(502, str(exc)) from exc
+
+
+@router.post("/storage/telegram/test-upload")
+def telegram_storage_test_upload(owner: User = Depends(require_owner)):
+    from app.files.telegram import TelegramStorage, TelegramStorageError
+    try:
+        return {"ok": TelegramStorage().test_upload()}
+    except TelegramStorageError as exc:
+        raise HTTPException(502, str(exc)) from exc

@@ -14,6 +14,13 @@ class FileRecord(Base):
     size: Mapped[int] = mapped_column(BigInteger)
     storage_key: Mapped[str] = mapped_column(String(200), unique=True)
     created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
+    storage_backend: Mapped[str | None] = mapped_column(String(20), nullable=True)
+    telegram_file_id: Mapped[str | None] = mapped_column(String(512), nullable=True)
+    telegram_file_unique_id: Mapped[str | None] = mapped_column(String(256), nullable=True)
+    telegram_chat_id: Mapped[str | None] = mapped_column(String(128), nullable=True)
+    telegram_message_id: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
+    telegram_file_size: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
+    sha256: Mapped[str | None] = mapped_column(String(64), nullable=True)
 
 
 class FileBlob(Base):

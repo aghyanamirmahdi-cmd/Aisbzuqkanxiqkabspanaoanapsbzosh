@@ -86,11 +86,18 @@ class DbStorage:
 _storage = None
 
 
-def get_storage():
+def get_storage(backend: str | None = None):
     global _storage
+    if backend is not None:
+        if backend == "telegram":
+            raise ValueError("Telegram storage is scoped to FileRecord uploads, not the shared storage adapter")
+        if backend == "db": return DbStorage()
+        if backend == "s3": return S3Storage(get_settings())
+        return LocalStorage(get_settings().files_dir)
     if _storage is None:
         s = get_settings()
-        if s.storage_backend == "s3":
+        selected = backend or s.storage_backend
+        if selected == "s3":
             _storage = S3Storage(s)
         elif s.storage_backend == "db":
             _storage = DbStorage()

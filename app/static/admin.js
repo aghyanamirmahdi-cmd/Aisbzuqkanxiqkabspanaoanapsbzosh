@@ -285,8 +285,18 @@ const V = {
   security: logView('/api/admin/logs/security', [['نوع', r => r.kind], ['ایمیل', r => h('span', { dir: 'ltr' }, r.email)], ['IP', r => h('span', { dir: 'ltr' }, r.ip)], ['زمان', r => fmt(r.created_at)]]),
   async settings(box) {
     await load(box, () => api('GET', '/api/admin/settings'), s => { const open = inp('checkbox', { id: 'reg' }), name = F('نام پلتفرم', 'text', { value: s.platform_name || '' }); open.checked = s.registration_open !== false;
-      return h('form', { class: 'card', onsubmit: guard(async e => { e.preventDefault(); await api('PUT', '/api/admin/settings/registration_open', { value: open.checked }); await api('PUT', '/api/admin/settings/platform_name', { value: name.i.value }); toast('ذخیره شد'); }) },
-        h('div', { class: 'sw' }, open, h('label', { for: 'reg' }, 'ثبت‌نام کاربران جدید باز باشد')), name, h('button', { class: 'btn', type: 'submit' }, 'ذخیره')); });
+      const general = h('form', { class: 'card', onsubmit: guard(async e => { e.preventDefault(); await api('PUT', '/api/admin/settings/registration_open', { value: open.checked }); await api('PUT', '/api/admin/settings/platform_name', { value: name.i.value }); toast('ذخیره شد'); }) },
+        h('div', { class: 'sw' }, open, h('label', { for: 'reg' }, 'ثبت‌نام کاربران جدید باز باشد')), name, h('button', { class: 'btn', type: 'submit' }, 'ذخیره'));
+      const telegram = h('div', { class: 'card stack' }, h('h3', {}, 'ذخیره‌سازی تلگرام'), h('p', { class: 'mut' }, 'توکن ربات هرگز در پنل نمایش داده نمی‌شود. فعال‌سازی اصلی از طریق متغیرهای محیطی سرور انجام می‌شود.'), h('div', { class: 'mut' }, 'در حال بررسی وضعیت…'));
+      api('GET', '/api/admin/storage/telegram/status').then(st => {
+        const enabled = inp('checkbox', { checked: st.enabled, disabled: !st.environment_enabled });
+        const toggle = h('button', { class: 'btn sec', type: 'button', disabled: !st.environment_enabled, onclick: guard(async () => { await api('PUT', '/api/admin/storage/telegram/enabled', { enabled: enabled.checked }); toast(enabled.checked ? 'ذخیره‌سازی تلگرام فعال شد' : 'ذخیره‌سازی تلگرام غیرفعال شد'); }) }, 'ذخیره وضعیت');
+        const info = h('div', { class: 'stack' }, h('div', { class: 'sw' }, enabled, h('label', {}, 'فعال بودن ذخیره‌سازی تلگرام')), h('div', {}, `Backend انتخاب‌شده: ${st.backend_selected ? 'telegram' : 'سایر'}`), h('div', {}, `توکن: ${st.token_configured ? 'تنظیم شده' : 'تنظیم نشده'} · گروه: ${st.chat_configured ? 'تنظیم شده' : 'تنظیم نشده'}`));
+        const test = h('button', { class: 'btn sec', type: 'button', disabled: !st.enabled, onclick: guard(async () => { const r = await api('POST', '/api/admin/storage/telegram/test'); toast(`اتصال برقرار است · ${r.bot} · ${r.chat_title}`); }) }, 'تست اتصال ربات و گروه');
+        const testUpload = h('button', { class: 'btn sec', type: 'button', disabled: !st.enabled, onclick: guard(async () => { await api('POST', '/api/admin/storage/telegram/test-upload'); toast('آپلود آزمایشی موفق بود'); }) }, 'تست آپلود');
+        telegram.replaceChildren(h('h3', {}, 'ذخیره‌سازی تلگرام'), h('p', { class: 'mut' }, 'توکن ربات هرگز در پنل نمایش داده نمی‌شود. برای روشن کردن این گزینه باید TELEGRAM_STORAGE_ENABLED=true در محیط سرور باشد.'), info, h('div', { class: 'row' }, toggle, test, testUpload));
+      }).catch(e => { telegram.lastChild.textContent = `وضعیت در دسترس نیست: ${e.message}`; });
+      return [general, telegram]; });
   },
 };
 boot();
