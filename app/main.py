@@ -5,11 +5,12 @@ from pathlib import Path
 from fastapi import Depends, FastAPI, Request
 from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
-from sqlalchemy import select, text
+from sqlalchemy import inspect, select, text
 from starlette.middleware.sessions import SessionMiddleware
 
 from app import models_registry  # noqa: F401
 from app.admin.router import router as admin_router
+from app.admin.user_management import router as user_management_router
 from app.auth.router import router as auth_router
 from app.core import db as dbm
 from app.core.config import get_settings
@@ -17,7 +18,7 @@ from app.core.deps import csrf_protect
 from app.core.models import ErrorLog
 from app.core.security import hash_password
 from app.files.router import router as files_router
-from app.modules.impl import anki, mindtrack, study, tools
+from app.modules.impl import anki, mindtrack
 from app.modules.impl.smart_screen.router import router as smart_screen_router
 from app.modules.impl.study_space.router import router as study_space_router
 from app.modules.impl.question_bank.router import router as question_bank_router
@@ -64,6 +65,18 @@ async def lifespan(app: FastAPI):
         dbm.init_engine(s.database_url)
     if s.database_url.startswith("sqlite"):
         dbm.Base.metadata.create_all(dbm.get_engine())
+        # create_all جدول‌های جدید را می‌سازد اما ستون‌های جدول users موجود را ارتقا نمی‌دهد.
+        # این سه ستون را برای نصب‌های SQLite قبلی به‌شکل افزایشی اضافه می‌کنیم.
+        with dbm.get_engine().begin() as conn:
+            columns = {c["name"] for c in inspect(conn).get_columns("users")}
+            additions = {
+                "must_change_password": "BOOLEAN NOT NULL DEFAULT 0",
+                "password_changed_at": "DATETIME NULL",
+                "module_access_managed": "BOOLEAN NOT NULL DEFAULT 0",
+            }
+            for name, ddl in additions.items():
+                if name not in columns:
+                    conn.exec_driver_sql(f"ALTER TABLE users ADD COLUMN {name} {ddl}")
     elif s.run_migrations:
         run_migrations(s.database_url)
     bootstrap(s)
@@ -116,7 +129,7 @@ def create_app() -> FastAPI:
         return {"status": "ok"}
 
     for r in (auth_router, users_router, modules_router, modules_admin_router, subs_router, files_router,
-              notif_router, admin_router, study.router, tools.router, mindtrack.router, anki.router, smart_screen_router, study_space_router, question_bank_router):
+              notif_router, admin_router, user_management_router, mindtrack.router, anki.router, smart_screen_router, study_space_router, question_bank_router):
         app.include_router(r)
 
     app.mount("/static", StaticFiles(directory=STATIC), name="static")

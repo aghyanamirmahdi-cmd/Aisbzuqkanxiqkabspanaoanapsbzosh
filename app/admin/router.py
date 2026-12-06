@@ -1,8 +1,8 @@
 from datetime import timedelta
 from typing import Any
-from fastapi import APIRouter, Depends, HTTPException, Request
-from pydantic import BaseModel, Field
-from sqlalchemy import func, select
+from fastapi import APIRouter, Depends, HTTPException, Query, Request
+from pydantic import BaseModel, EmailStr, Field
+from sqlalchemy import func, or_, select
 from sqlalchemy.orm import Session
 from app.core.audit import audit
 from app.core.db import get_db, utcnow
@@ -36,22 +36,65 @@ def stats(owner: User = Depends(require_owner), db: Session = Depends(get_db)):
 
 def _u(u: User):
     return dict(id=u.id, email=u.email, name=u.name, role=u.role, is_active=u.is_active,
-                created_at=u.created_at.isoformat(), last_login_at=u.last_login_at.isoformat() if u.last_login_at else None)
+                created_at=u.created_at.isoformat(), last_login_at=u.last_login_at.isoformat() if u.last_login_at else None,
+                must_change_password=u.must_change_password, module_access_managed=u.module_access_managed)
 
 
 @router.get("/users")
-def users(q: str = "", staff: User = Depends(require_staff), db: Session = Depends(get_db)):
-    st = select(User).order_by(User.id.desc()).limit(200)
+def users(q: str = "", page: int = Query(1, ge=1), page_size: int = Query(25, ge=1, le=100),
+          status: str = Query("all", pattern="^(all|active|blocked)$"),
+          role: str = Query("all", pattern="^(all|user|admin)$"),
+          has_grants: bool | None = None,
+          sort: str = Query("created_at", pattern="^(created_at|last_login_at|name|email)$"),
+          direction: str = Query("desc", pattern="^(asc|desc)$"),
+          owner: User = Depends(require_owner), db: Session = Depends(get_db)):
+    st = select(User).where(User.role != OWNER)
     if q:
-        like = f"%{q.lower()}%"
-        st = st.where(func.lower(User.email).like(like) | func.lower(User.name).like(like))
-    return [_u(u) for u in db.scalars(st)]
+        like = f"%{q.strip().lower()}%"
+        clauses = [func.lower(User.email).like(like), func.lower(User.name).like(like)]
+        if q.strip().isdigit():
+            clauses.append(User.id == int(q.strip()))
+        st = st.where(or_(*clauses))
+    if status == "active": st = st.where(User.is_active.is_(True))
+    elif status == "blocked": st = st.where(User.is_active.is_(False))
+    if role != "all": st = st.where(User.role == role)
+    if has_grants is not None:
+        grant_users = select(Entitlement.user_id).where(Entitlement.source == "grant").distinct()
+        st = st.where(User.id.in_(grant_users) if has_grants else User.id.not_in(grant_users))
+    total = db.scalar(select(func.count()).select_from(st.subquery())) or 0
+    sort_col = {"created_at": User.created_at, "last_login_at": User.last_login_at,
+                "name": User.name, "email": User.email}[sort]
+    st = st.order_by(sort_col.asc().nullslast() if direction == "asc" else sort_col.desc().nullslast())
+    rows = db.scalars(st.offset((page - 1) * page_size).limit(page_size)).all()
+    ids = [u.id for u in rows]
+    grant_rows = db.execute(select(Entitlement.user_id, Entitlement.expires_at).where(
+        Entitlement.user_id.in_(ids), Entitlement.source == "grant")).all() if ids else []
+    now = utcnow(); counts = {}
+    for uid, expires in grant_rows:
+        counts.setdefault(uid, [0, 0])
+        if expires is None or expires > now: counts[uid][0] += 1
+        else: counts[uid][1] += 1
+    from app.modules.access import check_access
+    from app.modules.registry import IMPLEMENTATIONS
+    active_modules = db.scalars(select(Module).where(Module.is_active.is_(True), Module.key.in_(list(IMPLEMENTATIONS)))).all()
+    items = []
+    for u in rows:
+        effective_count = sum(1 for module in active_modules if check_access(db, u, module)[0])
+        d = _u(u); d["active_module_count"] = effective_count
+        d["expired_grant_count"] = counts.get(u.id, [0, 0])[1]
+        items.append(d)
+    return dict(items=items, total=total, page=page, page_size=page_size,
+                total_pages=(total + page_size - 1) // page_size,
+                summary=dict(total=db.scalar(select(func.count(User.id)).where(User.role != OWNER)) or 0,
+                             active=db.scalar(select(func.count(User.id)).where(User.role != OWNER, User.is_active.is_(True))) or 0,
+                             blocked=db.scalar(select(func.count(User.id)).where(User.role != OWNER, User.is_active.is_(False))) or 0))
 
 
 class UserPatch(BaseModel):
     is_active: bool | None = None
     role: str | None = Field(None, pattern=r"^(admin|user)$")
     name: str | None = Field(None, min_length=1, max_length=120)
+    email: EmailStr | None = None
 
 
 @router.patch("/users/{uid}")
@@ -62,12 +105,18 @@ def update_user(uid: int, body: UserPatch, request: Request, staff: User = Depen
         raise HTTPException(404, "کاربر یافت نشد")
     if t.role == OWNER:
         raise HTTPException(403, "حساب مالک قابل ویرایش نیست")
-    data = body.model_dump(exclude_unset=True)
+    data = body.model_dump(exclude_unset=True, exclude_none=True)
     if staff.role != OWNER and (t.role != USER or set(data) - {"is_active"}):
         raise HTTPException(403, "مدیر فقط می‌تواند کاربران عادی را مسدود/آزاد کند")
+    if "email" in data and data["email"] is not None:
+        normalized_email = str(data["email"]).strip().lower()
+        duplicate = db.scalar(select(User.id).where(User.email == normalized_email, User.id != uid))
+        if duplicate:
+            raise HTTPException(409, "این ایمیل قبلاً برای حساب دیگری ثبت شده است")
+        data["email"] = normalized_email
     for k, v in data.items():
         setattr(t, k, v)
-    if "is_active" in data or "role" in data:
+    if set(data) & {"is_active", "role", "email"}:
         t.session_version += 1  # باطل‌سازی نشست‌های فعلی
     audit(db, staff, "user.update", str(uid), data, request)
     db.commit()
@@ -102,9 +151,14 @@ class GrantIn(BaseModel):
 
 @router.post("/users/{uid}/grants", status_code=201)
 def grant(uid: int, body: GrantIn, request: Request, owner: User = Depends(require_owner), db: Session = Depends(get_db)):
+    from app.modules.registry import IMPLEMENTATIONS
     m = db.scalar(select(Module).where(Module.key == body.module_key))
-    if not m or not db.get(User, uid):
+    target = db.get(User, uid)
+    if not m or not target or target.role == OWNER:
         raise HTTPException(404, "کاربر یا ماژول یافت نشد")
+    if m.key not in IMPLEMENTATIONS or not m.is_active:
+        raise HTTPException(400, "ماژول پیاده‌سازی نشده یا غیرفعال است")
+    target.module_access_managed = True
     e = db.scalar(select(Entitlement).where(Entitlement.user_id == uid, Entitlement.module_id == m.id,
                                             Entitlement.source == "grant"))
     exp = utcnow() + timedelta(days=body.days) if body.days else None
@@ -112,6 +166,9 @@ def grant(uid: int, body: GrantIn, request: Request, owner: User = Depends(requi
         e.expires_at, e.granted_by = exp, owner.id
     else:
         db.add(Entitlement(user_id=uid, module_id=m.id, source="grant", expires_at=exp, granted_by=owner.id))
+    if m.key == "question_bank":
+        from app.admin.user_management import _sync_question_bank_access
+        _sync_question_bank_access(db, uid, m.id, True, owner.id)
     audit(db, owner, "grant.create", f"{uid}:{m.key}", {"days": body.days}, request)
     db.commit()
     return dict(ok=True)
@@ -119,10 +176,16 @@ def grant(uid: int, body: GrantIn, request: Request, owner: User = Depends(requi
 
 @router.delete("/users/{uid}/grants/{eid}", status_code=204)
 def revoke(uid: int, eid: int, request: Request, owner: User = Depends(require_owner), db: Session = Depends(get_db)):
-    e = db.scalar(select(Entitlement).where(Entitlement.id == eid, Entitlement.user_id == uid))
+    e = db.scalar(select(Entitlement).where(Entitlement.id == eid, Entitlement.user_id == uid, Entitlement.source == "grant"))
     if not e:
-        raise HTTPException(404, "مجوز یافت نشد")
+        raise HTTPException(404, "مجوز اختصاصی یافت نشد")
+    module_id = e.module_id
+    module = db.get(Module, module_id)
     db.delete(e)
+    db.flush()
+    if module and module.key == "question_bank":
+        from app.admin.user_management import _sync_question_bank_access
+        _sync_question_bank_access(db, uid, module.id, False, owner.id)
     audit(db, owner, "grant.revoke", f"{uid}:{eid}", request=request)
     db.commit()
 

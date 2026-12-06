@@ -21,6 +21,9 @@ def current_user(request: Request, db: Session = Depends(get_db)) -> User:
     if not u or not u.is_active or u.session_version != request.session.get("sv"):
         request.session.pop("uid", None)
         raise HTTPException(401, "نشست نامعتبر است")
+    # حساب‌های ساخته‌شده/بازنشانی‌شده با رمز موقت تا تغییر رمز فقط به مسیرهای احراز هویت دسترسی دارند.
+    if u.must_change_password and not request.url.path.startswith("/api/auth/"):
+        raise HTTPException(403, "برای ادامه ابتدا رمز عبور خود را تغییر دهید")
     return u
 
 

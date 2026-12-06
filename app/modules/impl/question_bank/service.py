@@ -13,6 +13,15 @@ ROLE_CAPS = {
 }
 def capabilities(db: Session, user: User) -> set[str]:
     if user.role == OWNER: return set(CAPS)
+    # مجوزهای داخلی بانک تست فقط پس از عبور از دروازهٔ ماژول معتبرند.
+    from app.modules.access import check_access
+    from app.modules.models import Module
+    module = db.scalar(select(Module).where(Module.key == "question_bank"))
+    if not module:
+        return set()
+    allowed, _ = check_access(db, user, module)
+    if not allowed:
+        return set()
     row = db.scalar(select(QBUserAccess).where(QBUserAccess.user_id == user.id))
     if not row or not row.enabled: return set()
     result=set(row.capabilities or ROLE_CAPS.get(row.role, set())) & CAPS

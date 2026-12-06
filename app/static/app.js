@@ -35,6 +35,23 @@ const leaving = [], onLeave = f => leaving.push(f);   // پاک‌سازی ما�
 async function start() {
   shell.onTheme = t => api('PATCH', '/api/me/settings', { theme: t });
   sh = shell({ brand: 'پلتفرم من', groups: [], bottom: [] }); root.replaceChildren(sh.el);
+  if (state.user.must_change_password) {
+    const current = h('input', { type: 'password', autocomplete: 'current-password' });
+    const next = h('input', { type: 'password', autocomplete: 'new-password' });
+    const currentField = field('رمز موقت فعلی', current);
+    const nextField = field('رمز عبور جدید', next, 'حداقل ۱۰ کاراکتر با حروف بزرگ، کوچک و عدد');
+    sh.main.replaceChildren(head('تغییر اجباری رمز عبور'), h('div', { class: 'card stack' },
+      h('p', {}, 'برای امنیت حساب، پیش از استفاده از پنل باید رمز موقت خود را تغییر دهید.'),
+      h('form', { novalidate: true, onsubmit: guard(async e => {
+        e.preventDefault(); const pw = next.value;
+        const valid = currentField.setError(current.value ? '' : 'رمز موقت را وارد کنید') &&
+          nextField.setError(pw.length >= 10 && /[a-z]/.test(pw) && /[A-Z]/.test(pw) && /\d/.test(pw) ? '' : 'رمز جدید باید حداقل ۱۰ کاراکتر با حروف بزرگ، کوچک و عدد باشد');
+        if (!valid) return;
+        await api('POST', '/api/auth/change-password', { current_password: current.value, new_password: pw });
+        state.user.must_change_password = false; toast('رمز عبور تغییر کرد'); await start();
+      }) }, currentField, nextField, h('button', { class: 'btn', type: 'submit' }, 'ثبت رمز جدید'))));
+    return;
+  }
   addEventListener('hashchange', route); await route();
 }
 async function refreshDash() {
@@ -135,27 +152,6 @@ VIEWS.settings = main => {
       cur.value = nw.value = ''; toast('رمز عبور تغییر کرد'); }) }, h('h3', {}, 'تغییر رمز عبور'), h('p'), fcu, fnw, h('button', { class: 'btn', type: 'submit' }, 'تغییر رمز'))));
 };
 
-VIEWS['m:study'] = main => {
-  const rev = h('div', { class: 'card' }), list = h('div'), f = h('input'), bk = h('input'), ff = field('روی کارت', f), fb = field('پشت کارت', bk);
-  const grade = (c, ok) => guard(async () => { await api('POST', `/api/m/study/cards/${c.id}/review`, { correct: ok }); await refresh(); });
-  async function refresh() {
-    const [due, all] = await Promise.all([api('GET', '/api/m/study/due'), api('GET', '/api/m/study/cards')]), c = due[0];
-    const back = h('p', { class: 'flip mut', 'aria-live': 'polite' }), acts = h('div', { class: 'row' });
-    const show = h('button', { class: 'btn sec', type: 'button', onclick: () => { back.textContent = c.back; back.classList.remove('mut'); acts.replaceChildren(h('button', { class: 'btn', type: 'button', onclick: grade(c, true) }, 'بلد بودم'), h('button', { class: 'btn dan', type: 'button', onclick: grade(c, false) }, 'بلد نبودم')); back.focus?.(); } }, 'نمایش پاسخ');
-    acts.append(show);
-    rev.replaceChildren(h('div', { class: 'row' }, h('h3', {}, 'مرور امروز'), h('span', { class: 'grow' }), badge(fa(due.length) + ' کارت در صف')),
-      c ? [h('p', { class: 'flip' }, c.front), back, acts] : empty('check', 'کارتی برای مرور نیست', 'آفرین! کارت جدید اضافه کنید یا بعداً برگردید.'));
-    list.replaceChildren(all.length ? h('div', { class: 'card scroll' }, h('table', { 'aria-label': 'کارت‌ها' }, h('thead', {}, h('tr', {}, ['روی کارت', 'پشت کارت', 'جعبه', ''].map(x => h('th', { scope: 'col' }, x)))),
-      h('tbody', {}, all.map(x => h('tr', {}, h('td', {}, x.front), h('td', {}, x.back), h('td', {}, badge('جعبه ' + fa(x.box))), h('td', {}, h('button', { class: 'btn ghost sm icon', type: 'button', 'aria-label': 'حذف کارت', onclick: guard(async () => {
-        if (await confirmBox('حذف کارت', 'این کارت حذف شود؟', 'حذف')) { await api('DELETE', '/api/m/study/cards/' + x.id); await refresh(); } }) }, ico('trash')))))))) : empty('cap', 'هنوز کارتی نساخته‌اید'));
-  }
-  const body = h('div', { class: 'stack' }); main.append(head('فلش‌کارت'), body);
-  body.append(rev, h('form', { class: 'card', novalidate: true, onsubmit: guard(async e => { e.preventDefault(); const a = ff.setError(f.value.trim() ? '' : 'متن روی کارت لازم است'), b = fb.setError(bk.value.trim() ? '' : 'متن پشت کارت لازم است'); if (!a || !b) return;
-    await api('POST', '/api/m/study/cards', { front: f.value.trim(), back: bk.value.trim() }); f.value = bk.value = ''; toast('کارت اضافه شد'); await refresh(); }) }, h('h3', {}, 'کارت جدید'), h('p'), h('div', { class: 'grid two' }, ff, fb), h('button', { class: 'btn', type: 'submit' }, ico('plus'), 'افزودن')), list);
-  rev.append(h('div', { class: 'sk line' }));
-  const run = () => refresh().catch(e => rev.replaceChildren(errorState(e, run))); run();
-};
-
 VIEWS['m:mindtrack'] = main => {
   const wrap = h('div', {}, h('div', { class: 'sk line' }), h('span', { class: 'sr' }, 'در حال بارگذاری…'));
   const run = () => import('/static/mindtrack/mindtrack.js').then(m => m.mount(wrap, { userName: state.user.name, isOwner: state.user.role === 'owner', onLeave }))
@@ -186,12 +182,4 @@ VIEWS['m:question_bank'] = main => {
   main.append(wrap); run();
 };
 
-VIEWS['m:tools'] = main => {
-  const t = h('textarea', { rows: 8, dir: 'auto' }), out = h('div', { class: 'card flat out', 'aria-live': 'polite' }, 'نتیجه اینجا نمایش داده می‌شود.'), L = { chars: 'کاراکتر', chars_no_space: 'بدون فاصله', words: 'کلمه', lines: 'خط' };
-  const op = o => guard(async () => { const r = await api('POST', '/api/m/tools/text', { op: o, text: t.value });
-    if (r.result !== undefined) { out.textContent = r.result; out.dataset.v = r.result; } else out.replaceChildren(h('div', { class: 'kv' }, Object.entries(r).map(([k, v]) => h('div', {}, h('div', { class: 'mut' }, L[k] || k), h('div', { class: 'stat' }, fa(v)))))); });
-  const B = (l, o) => h('button', { class: 'btn sec', type: 'button', onclick: op(o) }, l);
-  main.append(head('ابزارهای متن'), h('div', { class: 'card' }, field('متن ورودی', t), h('div', { class: 'row' }, B('آمار متن', 'stats'), B('ارقام انگلیسی', 'to_english_digits'), B('ارقام فارسی', 'to_persian_digits'), B('پاکسازی فاصله‌ها', 'clean_whitespace'))),
-    h('div', { class: 'row end' }, h('button', { class: 'btn sec sm', type: 'button', onclick: guard(async () => { await navigator.clipboard.writeText(out.dataset.v || out.textContent); toast('کپی شد'); }) }, ico('copy'), 'کپی نتیجه')), out);
-};
 boot();

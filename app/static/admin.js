@@ -38,26 +38,210 @@ const V = {
     }, 'grid');
   },
   async users(box) {
-    const q = inp('search', { 'aria-label': 'جست‌وجوی ایمیل یا نام', placeholder: 'جست‌وجوی ایمیل یا نام…' }), res = h('div'); let t;
-    const loadU = () => load(res, () => api('GET', '/api/admin/users?q=' + encodeURIComponent(q.value)), rows => dataTable({ search: false, rows, label: 'کاربران', cols: [['ایمیل', u => u.email], ['نام', u => u.name], ['نقش', u => badge(u.role === 'owner' ? 'مالک' : u.role === 'admin' ? 'مدیر' : 'کاربر', u.role === 'user' ? '' : 'pri')],
-      ['آخرین ورود', u => fmt(u.last_login_at)], ['وضعیت', u => tone(u.is_active, 'فعال', 'مسدود')], ['', u => u.role === 'owner' ? '' : h('div', { class: 'row' },
-        h('button', { class: 'btn sm ' + (u.is_active ? 'dan' : ''), type: 'button', onclick: guard(async () => { if (u.is_active && !await confirmBox('مسدودسازی کاربر', `${u.email} مسدود شود؟`, 'مسدود')) return; await api('PATCH', '/api/admin/users/' + u.id, { is_active: !u.is_active }); loadU(); }) }, u.is_active ? 'مسدود' : 'آزادسازی'),
-        h('button', { class: 'btn sm sec', type: 'button', onclick: guard(async () => { await api('PATCH', '/api/admin/users/' + u.id, { role: u.role === 'admin' ? 'user' : 'admin' }); loadU(); }) }, u.role === 'admin' ? 'کاربر عادی' : 'مدیر'),
-        h('button', { class: 'btn sm sec', type: 'button', onclick: guard(() => overview(u.id)) }, 'نمای مدیریتی'))]] }));
-    async function overview(id, m) {
-      const o = await api('GET', `/api/admin/users/${id}/overview`), mk = F('کلید ماژول', 'text', { dir: 'ltr' }), days = F('مدت (روز؛ خالی = دائمی)', 'number', { min: 1 }), pk = F('کلید پلن', 'text', { dir: 'ltr' });
-      const body = [h('p', { class: 'mut' }, `یادداشت: ${fa(o.notes_count)} · فایل: ${fa(o.files_count)} (${bytes(o.files_bytes)}) — محتوای خصوصی نمایش داده نمی‌شود`),
-        h('h3', {}, 'مجوزهای اختصاصی'), ...(o.entitlements.length ? o.entitlements.map(e => h('div', { class: 'row' }, `${e.module} (${e.source}) تا ${e.expires_at ? fmt(e.expires_at) : 'دائمی'}`, h('span', { class: 'grow' }),
-          h('button', { class: 'btn sm sec', type: 'button', onclick: guard(async () => { await api('DELETE', `/api/admin/users/${id}/grants/${e.id}`); overview(id, mm); }) }, 'لغو'))) : [h('p', { class: 'mut' }, 'مجوزی ثبت نشده.')]),
-        h('div', { class: 'grid two' }, mk, days), h('div', { class: 'row' }, h('button', { class: 'btn', type: 'button', onclick: guard(async () => { if (!mk.setError(mk.i.value.trim() ? '' : 'کلید ماژول لازم است')) return;
-          await api('POST', `/api/admin/users/${id}/grants`, { module_key: mk.i.value.trim(), days: days.i.value ? +days.i.value : null }); toast('مجوز ثبت شد'); overview(id, mm); }) }, 'اعطای دسترسی')),
-        h('h3', {}, 'اشتراک‌ها'), ...(o.subscriptions.length ? o.subscriptions.map(s => h('div', {}, `${s.plan} — ${s.status} تا ${fmt(s.expires_at)}`)) : [h('p', { class: 'mut' }, 'اشتراکی ثبت نشده.')]), pk,
-        h('div', { class: 'row' }, h('button', { class: 'btn', type: 'button', onclick: guard(async () => { if (!pk.setError(pk.i.value.trim() ? '' : 'کلید پلن لازم است')) return; await api('POST', `/api/admin/users/${id}/subscription`, { plan_key: pk.i.value.trim() }); toast('اشتراک ثبت شد'); overview(id, mm); }) }, 'اعطای اشتراک')),
-        h('h3', {}, 'فعالیت اخیر'), ...(o.recent_activity.length ? o.recent_activity.map(a => h('div', { class: 'mut' }, a.action + ' · ' + fmt(a.created_at))) : [h('p', { class: 'mut' }, 'فعالیتی نیست.')])];
-      var mm = m || openModal(o.user.email, ...body); if (m) m.set(...body);
+    const modules = await api('GET', '/api/admin/available-modules');
+    let page = 1, totalPages = 1, qTimer = null, templates = [], lastRows = [];
+    const selected = new Set(), q = inp('search', { placeholder: 'جست‌وجو با نام، ایمیل یا شناسه…', 'aria-label': 'جست‌وجوی کاربر' });
+    const status = h('select', {}, h('option', { value: 'all' }, 'همه وضعیت‌ها'), h('option', { value: 'active' }, 'فعال'), h('option', { value: 'blocked' }, 'مسدود'));
+    const role = h('select', {}, h('option', { value: 'all' }, 'همه نقش‌ها'), h('option', { value: 'user' }, 'کاربر'), h('option', { value: 'admin' }, 'مدیر'));
+    const has = h('select', {}, h('option', { value: 'all' }, 'همه دسترسی‌ها'), h('option', { value: 'true' }, 'دارای grant'), h('option', { value: 'false' }, 'بدون grant'));
+    const sort = h('select', {}, h('option', { value: 'created_at' }, 'تاریخ ثبت‌نام'), h('option', { value: 'last_login_at' }, 'آخرین ورود'), h('option', { value: 'name' }, 'نام'), h('option', { value: 'email' }, 'ایمیل'));
+    const direction = h('select', {}, h('option', { value: 'desc' }, 'نزولی'), h('option', { value: 'asc' }, 'صعودی'));
+    const summary = h('div', { class: 'grid' }), table = h('div'), info = h('span', { class: 'mut' });
+    const prev = h('button', { class: 'btn sec sm', type: 'button', onclick: guard(async () => { page = Math.max(1, page - 1); await loadUsers(); }) }, 'قبلی');
+    const next = h('button', { class: 'btn sec sm', type: 'button', onclick: guard(async () => { page = Math.min(totalPages, page + 1); await loadUsers(); }) }, 'بعدی');
+    const pageSize = h('select', {}, h('option', { value: '15' }, '۱۵ ردیف'), h('option', { value: '25', selected: true }, '۲۵ ردیف'), h('option', { value: '50' }, '۵۰ ردیف'), h('option', { value: '100' }, '۱۰۰ ردیف'));
+    const createBtn = h('button', { class: 'btn', type: 'button', onclick: guard(() => createAccount()) }, ico('plus'), 'ساخت حساب جدید');
+    const bulkDays = inp('number', { min: 1, max: 3650, value: '30', style: 'max-width:110px' });
+    const bulkModules = h('select', { multiple: true, size: 3, 'aria-label': 'ماژول‌های تمدید گروهی' }, modules.map(m => h('option', { value: m.key }, `${m.icon} ${m.name}`)));
+    const bulkBtn = h('button', { class: 'btn sec', type: 'button', onclick: guard(async () => {
+      const ids = [...selected], keys = [...bulkModules.selectedOptions].map(x => x.value);
+      if (!ids.length || !keys.length || !(+bulkDays.value >= 1)) { toast('کاربر، ماژول و مدت معتبر انتخاب کنید', true); return; }
+      if (!await confirmBox('تمدید گروهی', `برای ${fa(ids.length)} کاربر، دسترسی ${keys.length} ماژول به مدت ${fa(+bulkDays.value)} روز تمدید شود؟`, 'تمدید', false)) return;
+      const r = await api('POST', '/api/admin/users/bulk-renew', { user_ids: ids, module_keys: keys, days: +bulkDays.value, extend_existing: true });
+      toast(`تمدید انجام شد؛ ${fa(r.grants_updated)} دسترسی به‌روزرسانی شد`); selected.clear(); await loadUsers();
+    }) }, ico('refresh'), 'تمدید کاربران انتخاب‌شده');
+
+    box.append(summary,
+      h('div', { class: 'card stack' }, h('div', { class: 'row' }, createBtn, h('span', { class: 'grow' }), info),
+        h('div', { class: 'grid two' }, field('جست‌وجو', q), field('وضعیت', status), field('نقش', role), field('دسترسی اختصاصی', has), field('مرتب‌سازی بر اساس', sort), field('ترتیب', direction)),
+        h('div', { class: 'row' }, field('تعداد ردیف', pageSize), h('span', { class: 'grow' }), prev, next)),
+      h('div', { class: 'card stack' }, h('h3', {}, 'تمدید گروهی دسترسی‌ها'), h('p', { class: 'mut' }, 'ابتدا کاربران را از جدول انتخاب کنید؛ دسترسی دائمی کاهش پیدا نمی‌کند.'),
+        h('div', { class: 'grid two' }, field('ماژول‌ها (با انتخاب چندگانه)', bulkModules), field('مدت تمدید به روز', bulkDays)), bulkBtn), table);
+
+    function summaryCard(label, value, icon) { return h('div', { class: 'card' }, h('div', { class: 'row mut' }, ico(icon), label), h('div', { class: 'stat' }, fa(value))); }
+    function draw(resp) {
+      summary.replaceChildren(summaryCard('کل کاربران', resp.summary.total, 'users'), summaryCard('حساب فعال', resp.summary.active, 'check'), summaryCard('مسدود', resp.summary.blocked, 'lock'));
+      totalPages = Math.max(1, resp.total_pages); info.textContent = `${fa(resp.total)} کاربر · صفحه ${fa(resp.page)} از ${fa(totalPages)}`;
+      prev.disabled = page <= 1; next.disabled = page >= totalPages;
+      lastRows = resp.items;
+      const body = h('tbody');
+      body.replaceChildren(...resp.items.map(u => {
+        const check = inp('checkbox', { checked: selected.has(u.id), 'aria-label': `انتخاب ${u.email}` });
+        check.addEventListener('change', () => { if (check.checked) selected.add(u.id); else selected.delete(u.id); });
+        return h('tr', {},
+          h('td', {}, check), h('td', {}, fa(u.id)), h('td', {}, h('b', {}, u.name), h('div', { class: 'mut', dir: 'ltr' }, u.email)),
+          h('td', {}, badge(u.role === 'admin' ? 'مدیر' : 'کاربر', u.role === 'admin' ? 'pri' : '')),
+          h('td', {}, tone(u.is_active, 'فعال', 'مسدود')),
+          h('td', {}, fa(u.active_module_count || 0)), h('td', {}, fa(u.expired_grant_count || 0)),
+          h('td', {}, fmt(u.created_at)), h('td', {}, fmt(u.last_login_at)),
+          h('td', {}, h('div', { class: 'row' },
+            h('button', { class: 'btn sm sec', type: 'button', onclick: guard(() => detail(u.id)) }, 'جزئیات و ماژول‌ها'),
+            h('button', { class: 'btn sm ' + (u.is_active ? 'dan' : 'sec'), type: 'button', onclick: guard(async () => {
+              if (u.is_active && !await confirmBox('مسدودسازی حساب', `${u.email} مسدود شود؟ نشست‌های قبلی باطل می‌شوند.`, 'مسدودسازی')) return;
+              await api('PATCH', `/api/admin/users/${u.id}`, { is_active: !u.is_active }); toast('وضعیت حساب تغییر کرد'); await loadUsers();
+            }) }, u.is_active ? 'مسدودسازی' : 'فعال‌سازی'))));
+      }));
+      table.replaceChildren(h('div', { class: 'card scroll' }, h('table', { 'aria-label': 'فهرست کاربران' },
+        h('thead', {}, h('tr', {}, ['انتخاب', 'شناسه', 'کاربر', 'نقش', 'وضعیت', 'ماژول فعال', 'منقضی', 'ثبت‌نام', 'آخرین ورود', 'عملیات'].map(x => h('th', { scope: 'col' }, x)))), body)));
     }
-    q.addEventListener('input', () => { clearTimeout(t); t = setTimeout(loadU, 350); });
-    box.append(h('div', { class: 'search' }, ico('search'), q), res); loadU();
+    async function loadUsers() {
+      const params = new URLSearchParams({ q: q.value.trim(), page: String(page), page_size: pageSize.value, status: status.value, role: role.value, sort: sort.value, direction: direction.value });
+      if (has.value !== 'all') params.set('has_grants', has.value);
+      const resp = await api('GET', '/api/admin/users?' + params.toString()); draw(resp);
+    }
+    q.addEventListener('input', () => { clearTimeout(qTimer); qTimer = setTimeout(() => { page = 1; loadUsers().catch(e => toast(e.message, true)); }, 350); });
+    for (const control of [status, role, has, pageSize, sort, direction]) control.addEventListener('change', () => { page = 1; loadUsers().catch(e => toast(e.message, true)); });
+
+    function moduleCards(moduleRows, createMode = false, onRenew = null) {
+      const entries = [];
+      for (const m of moduleRows) {
+        const check = inp('checkbox', { checked: !createMode && m.assigned, disabled: m.is_active === false || m.implemented === false });
+        const days = inp('number', { min: 1, max: 3650, placeholder: 'خالی = دائمی', value: m.expires_at ? String(Math.max(1, Math.ceil((new Date(m.expires_at + 'Z') - Date.now()) / 86400000))) : '' });
+        const renewDays = inp('number', { min: 1, max: 3650, value: '30', style: 'max-width:100px' });
+        const renew = h('button', { class: 'btn sec sm', type: 'button', disabled: m.is_active === false || m.implemented === false || !onRenew, onclick: guard(async () => {
+          if (!(+renewDays.value >= 1 && +renewDays.value <= 3650)) { toast('مدت تمدید باید بین ۱ تا ۳۶۵۰ روز باشد', true); return; }
+          await onRenew(m, +renewDays.value);
+        }) }, 'تمدید');
+        const line = h('div', { class: 'card stack' }, h('div', { class: 'row' }, check, h('span', {}, m.icon || '🧩'), h('b', {}, m.name), h('span', { class: 'grow' }), m.expired ? badge('منقضی', 'warn') : m.access ? badge('دارای دسترسی', 'ok') : badge('بدون دسترسی')),
+          h('p', { class: 'mut' }, [m.is_active === false ? 'ماژول در حال حاضر غیرفعال است' : (m.description || m.category || ''), m.expires_at ? `پایان دسترسی: ${fmt(m.expires_at)}` : (m.grant_exists ? 'اعتبار: دائمی' : ''), m.granted_by ? `اعطاکننده: شناسه ${fa(m.granted_by)}` : ''].filter(Boolean).join(' · ')), field('مدت اعتبار به روز؛ خالی = دائمی', days));
+        if (m.grant_exists || m.assigned) line.append(h('div', { class: 'row' }, field('افزودن اعتبار از پایان فعلی (روز)', renewDays), renew));
+        entries.push({ key: m.key || m.module_key, check, days, line });
+      }
+      return { entries, node: h('div', { class: 'grid two' }, entries.map(x => x.line)) };
+    }
+
+    async function detail(id) {
+      const modal = openModal('جزئیات حساب کاربری', h('div', { class: 'sk card' }, 'در حال دریافت اطلاعات…'));
+      modal.el.classList.add('wide');
+      try {
+        const [u, mdata, hist] = await Promise.all([
+          api('GET', `/api/admin/users/${id}`), api('GET', `/api/admin/users/${id}/modules`), api('GET', `/api/admin/users/${id}/history?limit=30`)
+        ]);
+        const allMods = mdata.modules.map(m => ({ ...m, key: m.module_key }));
+        const cards = moduleCards(allMods, false, async (module, days) => {
+          const r = await api('POST', `/api/admin/users/${id}/modules/${module.key}/renew?days=${days}`);
+          toast(r.permanent ? 'این دسترسی دائمی است و نیازی به تمدید ندارد' : 'اعتبار ماژول تمدید شد'); modal.close(); await loadUsers();
+        });
+        const name = inp('text', { value: u.name, maxlength: 120 }), email = inp('email', { value: u.email, dir: 'ltr' }), roleSelect = h('select', {}, h('option', { value: 'user', selected: u.role === 'user' }, 'کاربر'), h('option', { value: 'admin', selected: u.role === 'admin' }, 'مدیر'));
+        const templateSelect = h('select', {}, h('option', { value: '' }, 'انتخاب قالب دسترسی'), templates.map(t => h('option', { value: t.id }, t.name)));
+        const templateName = inp('text', { placeholder: 'نام قالب جدید', maxlength: 120 });
+        const sourceId = inp('number', { min: 1, placeholder: 'شناسه کاربر مبدأ', style: 'max-width:180px' });
+        const statusBtn = h('button', { class: 'btn ' + (u.is_active ? 'dan' : 'sec'), type: 'button', onclick: guard(async () => {
+          if (u.is_active && !await confirmBox('مسدودسازی حساب', 'حساب مسدود و نشست‌های فعال باطل شود؟', 'مسدودسازی')) return;
+          await api('PATCH', `/api/admin/users/${id}`, { is_active: !u.is_active }); toast('وضعیت حساب تغییر کرد'); modal.close(); await loadUsers();
+        }) }, u.is_active ? 'مسدودسازی حساب' : 'فعال‌سازی حساب');
+        const saveProfile = h('button', { class: 'btn sec', type: 'button', onclick: guard(async () => {
+          if (!name.value.trim()) { toast('نام را وارد کنید', true); return; }
+          if (!/^\S+@\S+\.\S+$/.test(email.value.trim())) { toast('ایمیل معتبر وارد کنید', true); return; }
+          await api('PATCH', `/api/admin/users/${id}`, { name: name.value.trim(), email: email.value.trim(), role: roleSelect.value }); toast('اطلاعات حساب ذخیره شد؛ در صورت تغییر ایمیل، نشست‌های قبلی باطل شدند'); modal.close(); await loadUsers();
+        }) }, 'ذخیره اطلاعات حساب');
+        const saveModules = h('button', { class: 'btn', type: 'button', onclick: guard(async () => {
+          const items = cards.entries.filter(x => x.check.checked && !x.check.disabled).map(x => ({ module_key: x.key, days: x.days.value ? +x.days.value : null }));
+          if (cards.entries.some(x => x.check.checked && x.days.value && !(+x.days.value >= 1 && +x.days.value <= 3650))) { toast('مدت اعتبار باید بین ۱ تا ۳۶۵۰ روز باشد', true); return; }
+          await api('PUT', `/api/admin/users/${id}/modules`, { items }); toast('دسترسی ماژول‌ها ذخیره شد'); modal.close(); await loadUsers();
+        }) }, 'ذخیره تغییرات ماژول‌ها');
+        const reset = h('button', { class: 'btn sec', type: 'button', onclick: guard(async () => {
+          if (!await confirmBox('بازنشانی رمز عبور', 'رمز جدید تولید و نشست‌های قبلی باطل می‌شوند. کاربر در ورود بعدی باید رمز را تغییر دهد.', 'تولید رمز جدید')) return;
+          const r = await api('POST', `/api/admin/users/${id}/reset-password`);
+          const pw = inp('text', { value: r.temporary_password, readonly: true, dir: 'ltr' }); pw.select();
+          modal.set(h('h3', {}, 'رمز موقت جدید'), h('p', { class: 'mut' }, 'این رمز فقط همین یک‌بار نمایش داده می‌شود. آن را امن در اختیار کاربر قرار دهید.'), pw,
+            h('div', { class: 'row' }, h('button', { class: 'btn', type: 'button', onclick: guard(async () => { await navigator.clipboard.writeText(r.temporary_password); toast('رمز کپی شد'); }) }, 'کپی رمز'), h('button', { class: 'btn sec', type: 'button', onclick: () => modal.close() }, 'بستن')));
+        }) }, 'بازنشانی رمز');
+        const logout = h('button', { class: 'btn sec', type: 'button', onclick: guard(async () => {
+          if (!await confirmBox('خروج از تمام دستگاه‌ها', 'همه نشست‌های کاربر باطل شوند؟', 'خروج اجباری')) return;
+          await api('POST', `/api/admin/users/${id}/force-logout`); toast('تمام نشست‌ها باطل شدند');
+        }) }, 'خروج از تمام دستگاه‌ها');
+        const copy = h('button', { class: 'btn sec', type: 'button', onclick: guard(async () => {
+          if (!(+sourceId.value > 0)) { toast('شناسه کاربر مبدأ را وارد کنید', true); return; }
+          if (!await confirmBox('کپی دسترسی‌ها', `مجوزهای اختصاصی کاربر ${sourceId.value} جایگزین مجوزهای این حساب شوند؟`, 'کپی')) return;
+          await api('POST', `/api/admin/users/${id}/copy-modules`, { source_user_id: +sourceId.value }); toast('دسترسی‌ها کپی شدند'); modal.close(); await loadUsers();
+        }) }, 'کپی دسترسی‌ها');
+        const applyTemplate = h('button', { class: 'btn sec', type: 'button', onclick: guard(async () => {
+          if (!templateSelect.value) { toast('قالبی انتخاب نشده است', true); return; }
+          await api('POST', `/api/admin/users/${id}/apply-template/${templateSelect.value}`); toast('قالب اعمال شد'); modal.close(); await loadUsers();
+        }) }, 'اعمال قالب');
+        const saveTemplate = h('button', { class: 'btn sec', type: 'button', onclick: guard(async () => {
+          const items = cards.entries.filter(x => x.check.checked && !x.check.disabled).map(x => ({ module_key: x.key, days: x.days.value ? +x.days.value : null }));
+          if (!templateName.value.trim()) { toast('نام قالب را وارد کنید', true); return; }
+          await api('POST', '/api/admin/module-access-templates', { name: templateName.value.trim(), items });
+          templates = await api('GET', '/api/admin/module-access-templates'); templateSelect.replaceChildren(h('option', { value: '' }, 'انتخاب قالب دسترسی'), ...templates.map(t => h('option', { value: t.id }, t.name)));
+          templateName.value = ''; toast('قالب ذخیره شد');
+        }) }, 'ذخیره به‌عنوان قالب');
+        const historyBox = h('div', { class: 'stack' }, ...(hist.length ? hist.slice(0, 15).map(x => h('div', { class: 'row' }, badge(x.kind === 'admin' ? 'مدیریتی' : 'کاربر'), h('b', {}, x.action), h('span', { class: 'grow' }), h('span', { class: 'mut' }, fmt(x.created_at)))) : [empty('list', 'تاریخچه‌ای وجود ندارد', 'هنوز رویدادی برای این حساب ثبت نشده است.') ]));
+        modal.set(
+          h('div', { class: 'grid two' }, h('div', { class: 'card stack' }, h('h3', {}, u.name), h('div', { dir: 'ltr' }, u.email), h('div', {}, `شناسه: ${fa(u.id)} · ایجاد: ${fmt(u.created_at)}`), h('div', {}, `آخرین ورود: ${fmt(u.last_login_at)}`), h('div', {}, `آخرین تغییر رمز: ${fmt(u.last_password_change_at)}`), badge(u.module_access_managed ? 'کنترل اختصاصی ماژول‌ها فعال' : 'دسترسی پیش‌فرض'), h('div', { class: 'row' }, statusBtn)),
+            h('div', { class: 'card stack' }, h('h3', {}, 'اطلاعات و امنیت'), field('نام', name), field('ایمیل', email), field('نقش', roleSelect), h('div', { class: 'row' }, saveProfile, reset, logout))),
+          h('div', { class: 'card stack' }, h('div', { class: 'row' }, h('h3', {}, 'دسترسی اختصاصی ماژول‌ها'), h('span', { class: 'grow' }), badge(`${fa(cards.entries.filter(x => x.check.checked).length)} انتخاب`)),
+            h('p', { class: 'mut' }, 'با ذخیره، grantهای اختصاصی جایگزین و کنترل اختصاصی حساب فعال می‌شود؛ ماژول‌های خریداری‌شده/اشتراک حذف نمی‌شوند. فقط ماژول فعال و پیاده‌سازی‌شده قابل تخصیص است. مدت خالی یعنی دائمی.'), cards.node,
+            h('div', { class: 'row' }, saveModules)),
+          h('div', { class: 'card stack' }, h('h3', {}, 'قالب‌های دسترسی'), h('div', { class: 'row' }, templateSelect, applyTemplate), h('div', { class: 'row' }, templateName, saveTemplate),
+            h('h3', {}, 'کپی تنظیمات کاربر دیگر'), h('div', { class: 'row' }, sourceId, copy)),
+          h('div', { class: 'card stack' }, h('h3', {}, 'تاریخچه فعالیت و دسترسی'), historyBox));
+      } catch (e) { modal.set(h('p', { class: 'mut' }, e.message)); }
+    }
+
+    async function createAccount() {
+      const name = inp('text', { maxlength: 120 }), email = inp('email', { dir: 'ltr' }), password = inp('password', { autocomplete: 'new-password' }), passwordConfirm = inp('password', { autocomplete: 'new-password' });
+      const generate = inp('checkbox', { checked: true }), forceChange = inp('checkbox', { checked: true, disabled: true }), active = inp('checkbox', { checked: true });
+      const templateSelect = h('select', {}, h('option', { value: '' }, 'بدون قالب'), templates.map(t => h('option', { value: t.id }, t.name)));
+      const entries = modules.map(m => {
+        const check = inp('checkbox'), days = inp('number', { min: 1, max: 3650, placeholder: 'خالی = دائمی' });
+        return { key: m.key, check, days,
+          node: h('div', { class: 'card stack' }, h('div', { class: 'row' }, check, m.icon, h('b', {}, m.name)),
+            h('p', { class: 'mut' }, m.description), field('مدت اعتبار به روز', days)) };
+      });
+      const modal = openModal('ساخت حساب اختصاصی', h('div', { class: 'sk card' }, 'فرم ساخت حساب'));
+      modal.el.classList.add('wide');
+      password.disabled = true; passwordConfirm.disabled = true;
+      generate.addEventListener('change', () => { password.disabled = generate.checked; passwordConfirm.disabled = generate.checked; forceChange.checked = generate.checked; forceChange.disabled = generate.checked; if (generate.checked) { password.value = ''; passwordConfirm.value = ''; } });
+      templateSelect.addEventListener('change', () => {
+        const t = templates.find(x => String(x.id) === templateSelect.value); if (!t) {
+          for (const e of entries) { e.check.checked = false; e.days.value = ''; }
+          return;
+        }
+        for (const e of entries) { const i = t.items.find(x => x.module_key === e.key); e.check.checked = !!i; e.days.value = i && i.days != null ? String(i.days) : ''; }
+      });
+      const submit = guard(async () => {
+        if (!name.value.trim() || !/^\S+@\S+\.\S+$/.test(email.value.trim())) { toast('نام و ایمیل معتبر لازم است', true); return; }
+        if (!generate.checked && password.value.length < 10) { toast('رمز باید حداقل ۱۰ کاراکتر باشد', true); return; }
+        if (!generate.checked && password.value !== passwordConfirm.value) { toast('تکرار رمز عبور یکسان نیست', true); return; }
+        if (entries.some(x => x.check.checked && x.days.value && !(+x.days.value >= 1 && +x.days.value <= 3650))) {
+          toast('مدت اعتبار هر ماژول باید بین ۱ تا ۳۶۵۰ روز باشد', true); return;
+        }
+        const payload = { name: name.value.trim(), email: email.value.trim(), generate_password: generate.checked, require_password_change: forceChange.checked, is_active: active.checked,
+          modules: entries.filter(x => x.check.checked).map(x => ({ module_key: x.key, days: x.days.value ? +x.days.value : null })) };
+        if (!generate.checked) { payload.password = password.value; payload.password_confirm = passwordConfirm.value; }
+        const r = await api('POST', '/api/admin/users', payload);
+        toast('حساب کاربری ساخته شد'); await loadUsers();
+        if (r.temporary_password) {
+          const pw = inp('text', { value: r.temporary_password, readonly: true, dir: 'ltr' });
+          modal.set(h('h3', {}, 'حساب ساخته شد'), h('p', {}, `شناسه کاربر: ${fa(r.id)} · ${r.email}`),
+            h('p', { class: 'mut' }, 'رمز موقت فقط همین یک‌بار نمایش داده می‌شود. آن را امن نگهداری کنید.'), pw,
+            h('div', { class: 'row' }, h('button', { class: 'btn', type: 'button', onclick: guard(async () => { await navigator.clipboard.writeText(r.temporary_password); toast('رمز کپی شد'); }) }, 'کپی رمز'),
+              h('button', { class: 'btn sec', type: 'button', onclick: () => modal.close() }, 'بستن')));
+        } else modal.close();
+      });
+      modal.set(
+        h('div', { class: 'grid two' }, field('نام کامل', name), field('ایمیل', email)),
+        h('div', { class: 'card stack' }, h('h3', {}, 'رمز عبور'), h('div', { class: 'row' }, generate, h('label', {}, 'تولید خودکار رمز امن و الزام تغییر آن در اولین ورود')), field('رمز عبور دلخواه', password), field('تکرار رمز عبور', passwordConfirm), h('div', { class: 'row' }, forceChange, h('label', {}, 'الزام تغییر رمز در اولین ورود'))),
+        h('div', { class: 'card stack' }, h('h3', {}, 'قالب دسترسی'), templateSelect),
+        h('div', { class: 'card stack' }, h('h3', {}, 'ماژول‌های اولیه'), h('div', { class: 'grid two' }, entries.map(x => x.node))),
+        h('div', { class: 'row' }, active, h('label', {}, 'حساب از ابتدا فعال باشد'), h('span', { class: 'grow' }),
+          h('button', { class: 'btn', type: 'button', onclick: submit }, 'ایجاد حساب')));
+    }
+
+    try { templates = await api('GET', '/api/admin/module-access-templates'); } catch (_) { templates = []; }
+    await loadUsers();
   },
   async modules(box) {
     const fs = { key: F('کلید (انگلیسی)', 'text', { dir: 'ltr' }), name: F('نام'), description: F('توضیحات'), icon: F('آیکون (ایموجی)'), image_url: F('آدرس تصویر (https)', 'url', { dir: 'ltr' }), category: F('دسته‌بندی'), version: F('نسخه', 'text', { dir: 'ltr' }), route: F('مسیر', 'text', { dir: 'ltr' }) };

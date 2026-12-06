@@ -16,13 +16,6 @@ def test_files_private(user_a, user_b):
     assert user_b.get("/api/files").json()["files"] == []
 
 
-def test_flashcards_isolated(user_a, user_b):
-    cid = user_a.post("/api/m/study/cards", json={"front": "q", "back": "a"}).json()["id"]
-    assert user_b.get("/api/m/study/cards").json() == []
-    assert user_b.post(f"/api/m/study/cards/{cid}/review", json={"correct": True}).status_code == 404
-    assert user_a.post(f"/api/m/study/cards/{cid}/review", json={"correct": True}).json()["box"] == 1
-
-
 def test_upload_size_limit(user_a, monkeypatch):
     monkeypatch.setenv("MAX_UPLOAD_MB", "1")
     r = user_a.post("/api/files", files={"file": ("big.bin", b"0" * (1024 * 1024 + 5))})

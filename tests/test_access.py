@@ -21,26 +21,24 @@ def test_owner_cannot_be_modified(owner):
 
 
 def test_paid_module_gating_and_grant(owner, user_a):
-    # ماژول پولی بساز (پیاده‌سازی "tools" را پولی می‌کنیم)
+    # همان آزمون دسترسی پولی با ماژول فعال Anki انجام می‌شود.
     mods = {m["key"]: m for m in owner.get("/api/admin/modules").json()}
-    assert owner.patch(f"/api/admin/modules/{mods['tools']['id']}", json={"is_paid": True, "is_active": True}).status_code == 200
-    r = user_a.post("/api/m/tools/text", json={"op": "stats", "text": "سلام دنیا"})
-    assert r.status_code == 402
+    assert owner.patch(f"/api/admin/modules/{mods['anki']['id']}", json={"is_paid": True, "is_active": True}).status_code == 200
+    assert user_a.get("/api/m/anki/decks").status_code == 402
     uid = user_a.get("/api/auth/me").json()["user"]["id"]
-    assert owner.post(f"/api/admin/users/{uid}/grants", json={"module_key": "tools", "days": 5}).status_code == 201
-    r = user_a.post("/api/m/tools/text", json={"op": "stats", "text": "سلام دنیا"})
-    assert r.status_code == 200 and r.json()["words"] == 2
+    assert owner.post(f"/api/admin/users/{uid}/grants", json={"module_key": "anki", "days": 5}).status_code == 201
+    assert user_a.get("/api/m/anki/decks").status_code == 200
 
 
 def test_subscription_unlocks_module(owner, user_a):
     mods = {m["key"]: m for m in owner.get("/api/admin/modules").json()}
-    owner.patch(f"/api/admin/modules/{mods['study']['id']}", json={"is_paid": True})
-    assert user_a.get("/api/m/study/cards").status_code == 402
+    owner.patch(f"/api/admin/modules/{mods['anki']['id']}", json={"is_paid": True})
+    assert user_a.get("/api/m/anki/decks").status_code == 402
     assert owner.post("/api/admin/plans", json={"key": "pro", "name": "Pro", "interval": "month", "price": 100,
-                                                "module_keys": ["study"]}).status_code == 201
+                                                "module_keys": ["anki"]}).status_code == 201
     uid = user_a.get("/api/auth/me").json()["user"]["id"]
     assert owner.post(f"/api/admin/users/{uid}/subscription", json={"plan_key": "pro"}).status_code == 201
-    assert user_a.get("/api/m/study/cards").status_code == 200
+    assert user_a.get("/api/m/anki/decks").status_code == 200
 
 
 def test_unimplemented_module_cannot_be_activated(owner):

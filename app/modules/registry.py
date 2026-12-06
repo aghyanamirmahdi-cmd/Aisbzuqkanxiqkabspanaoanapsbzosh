@@ -5,11 +5,9 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 from .models import Module
 
+REMOVED_BUILTIN_KEYS = {"study", "tools"}
+
 IMPLEMENTATIONS = {
-    "study": dict(name="فضای آموزشی", icon="🎓", category="education",
-                  description="فلش‌کارت با روش لایتنر برای مرور هوشمند", route="/m/study", is_paid=False),
-    "tools": dict(name="ابزارهای متن", icon="🛠️", category="tools",
-                  description="آمار متن، تبدیل ارقام فارسی/انگلیسی و پاکسازی فاصله‌ها", route="/m/tools", is_paid=False),
     "mindtrack": dict(name="مایندتَرک", icon="🧠", category="education",
                       description="همراه هوشمند مطالعه: برنامه‌ریزی هفتگی، مرور فاصله‌دار، تایمر مطالعه و تحلیل رفتار", route="/m/mindtrack", is_paid=False),
     "anki": dict(name="کارت‌های حافظه", icon="🗂️", category="education",
@@ -30,4 +28,9 @@ def seed_builtin(db: Session) -> None:
     for key, meta in IMPLEMENTATIONS.items():
         if not db.scalar(select(Module.id).where(Module.key == key)):
             db.add(Module(key=key, is_active=True, **meta))
+    # رکوردهای قدیمی این دو ماژول را بدون حذف داده‌های دیتابیس غیرفعال می‌کنیم.
+    for key in REMOVED_BUILTIN_KEYS:
+        legacy = db.scalar(select(Module).where(Module.key == key))
+        if legacy and legacy.is_active:
+            legacy.is_active = False
     db.commit()

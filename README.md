@@ -148,3 +148,7 @@ SMART_SCREEN_RUN_REAL_MODEL=1 pytest -s tests/test_smart_screen_real_model.py   
 - نقش‌های اختصاصی `manager`، `author` و `participant` همراه با محدوده دسترسی درس/دسته‌بندی؛ این نقش‌ها مستقل از نقش مرکزی پلتفرم هستند. مدیر کل از نقش `owner` موجود استفاده می‌کند.
 - مایگریشن PostgreSQL: `0009_question_bank.py`. در SQLite جدول‌ها هنگام startup ساخته می‌شوند.
 - راهنمای کامل API، مجوزها، پاکسازی داده نمونه و محدودیت‌های نسخه فعلی: `docs/QUESTION_BANK.md`.
+
+## مدیریت کاربران و دسترسی اختصاصی
+
+راهنمای راه‌اندازی، APIها، مدل دسترسی، Migration و نکات عملیاتی در [`docs/USER_MANAGEMENT.md`](docs/USER_MANAGEMENT.md) قرار دارد.

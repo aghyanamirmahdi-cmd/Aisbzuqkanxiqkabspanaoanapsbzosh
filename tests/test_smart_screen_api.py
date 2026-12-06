@@ -359,4 +359,5 @@ def test_settings_validation(user_a):
 
 def test_existing_modules_still_registered(user_a):
     keys = {m["key"] for m in user_a.get("/api/modules").json()}
-    assert {"study", "tools", "mindtrack", "anki", "smart_screen"} <= keys
+    assert {"mindtrack", "anki", "smart_screen", "study_space"} <= keys
+    assert not ({"study", "tools"} & keys)

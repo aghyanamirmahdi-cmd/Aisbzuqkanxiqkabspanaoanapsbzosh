@@ -27,7 +27,7 @@ def list_for_user(user: User = Depends(current_user), db: Session = Depends(get_
     out = []
     for m in db.scalars(select(Module).where(Module.is_active.is_(True)).order_by(Module.id)):
         ok, reason = check_access(db, user, m)
-        if ok or reason in ("payment_required", "role"):
+        if ok or (not user.module_access_managed and reason in ("payment_required", "role")):
             out.append(module_dict(m, access=ok, reason=reason))
     order = user.prefs.get("module_order", [])
     out.sort(key=lambda x: order.index(x["key"]) if x["key"] in order else 999)

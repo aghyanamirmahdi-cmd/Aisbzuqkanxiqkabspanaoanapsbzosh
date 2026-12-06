@@ -21,7 +21,7 @@ def _login(request: Request, user: User):
 
 
 def public(u: User):
-    return dict(id=u.id, email=u.email, name=u.name, role=u.role, prefs=u.prefs)
+    return dict(id=u.id, email=u.email, name=u.name, role=u.role, prefs=u.prefs, must_change_password=u.must_change_password)
 
 
 @router.get("/csrf")
@@ -52,7 +52,7 @@ def register(body: RegisterIn, request: Request, db: Session = Depends(get_db)):
     if db.scalar(select(User.id).where(User.email == email)):
         raise HTTPException(409, "این ایمیل قبلاً ثبت شده است")
     u = User(email=email, name=body.name.strip(), password_hash=hash_password(body.password), role=USER,
-             last_login_at=utcnow())
+             last_login_at=utcnow(), password_changed_at=utcnow())
     db.add(u)
     db.flush()
     activity(db, u, "register")
@@ -98,6 +98,8 @@ def change_password(body: PwIn, request: Request, user: User = Depends(current_u
         raise HTTPException(400, "رمز فعلی نادرست است")
     check_password_policy(body.new_password)
     user.password_hash = hash_password(body.new_password)
+    user.password_changed_at = utcnow()
+    user.must_change_password = False
     user.session_version += 1  # همه نشست‌های دیگر باطل می‌شوند
     security_event(db, "password_changed", user.email, request)
     db.commit()
