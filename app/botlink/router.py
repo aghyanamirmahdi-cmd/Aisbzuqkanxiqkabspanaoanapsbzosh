@@ -5,6 +5,7 @@ import logging
 import mimetypes
 import re
 import secrets
+import time
 import uuid
 from datetime import datetime, timedelta, timezone
 
@@ -13,7 +14,7 @@ from pydantic import BaseModel, Field
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
-from app.botlink import service
+from app.botlink import protocol, service
 from app.botlink.models import TelegramLink, TelegramLinkCode
 from app.core.audit import activity
 from app.core.config import get_settings
@@ -31,14 +32,26 @@ router = APIRouter(prefix="/api/bot-link", tags=["bot-link"])
 admin_router = APIRouter(prefix="/api/admin/bot-link", tags=["bot-link"])
 
 
+_AUTH_MSG = {
+    "no_secret": "BOT_LINK_SECRET روی سرور تنظیم نشده است (حداقل ۲۴ کاراکتر)",
+    "missing_headers": "هدرهای امضا (X-Bot-Link-Ts / X-Bot-Link-Sig) ارسال نشده‌اند",
+    "clock_skew": "اختلاف ساعت ربات و سایت بیش از ۳ دقیقه است",
+    "bad_signature": "امضای ربات نامعتبر است (BOT_LINK_SECRET دو طرف یکی نیست)",
+}
+
+
 def _authenticate(request: Request) -> None:
+    """امضای HMAC را می‌سنجد. کد دلیل در هدر X-Bot-Link-Code می‌آید تا ربات بفهمد پاسخ از خود برنامه است
+    (و نه از پروکسی/هاست) و دقیقاً چه چیزی اشتباه است؛ تماس ردشده برای پنل مالک ثبت می‌شود."""
     s = get_settings()
+    hdrs_for = lambda code: {protocol.HDR_CODE: code, protocol.HDR_TIME: str(int(time.time()))}  # noqa: E731
     if len(s.bot_link_secret) < 24:
-        raise HTTPException(503, "BOT_LINK_SECRET روی سرور تنظیم نشده است (حداقل ۲۴ کاراکتر)")
-    ok = service.verify(s.bot_link_secret, request.headers.get(service.HDR_TS, ""),
-                        request.headers.get(service.HDR_SIG, ""), request.method, request.url.path)
+        raise HTTPException(503, _AUTH_MSG["no_secret"], headers=hdrs_for("no_secret"))
+    ok, why = service.verify_detail(s.bot_link_secret, request.headers.get(service.HDR_TS, ""),
+                                    request.headers.get(service.HDR_SIG, ""), request.method, request.url.path)
     if not ok:
-        raise HTTPException(401, "امضای ربات نامعتبر است")
+        service.record_auth_failure(why)
+        raise HTTPException(401, _AUTH_MSG.get(why, _AUTH_MSG["bad_signature"]), headers=hdrs_for(why))
 
 
 class HeartbeatIn(BaseModel):
@@ -77,6 +90,7 @@ def status(owner: User = Depends(require_owner)):
         except ValueError:
             return None
 
+    cfg = service.describe_config(s)
     window = s.bot_link_interval * 3
     bot_age, site_age = age("bot_last_seen"), age("site_to_bot_ok_at")
     return {
@@ -89,6 +103,11 @@ def status(owner: User = Depends(require_owner)):
         "site_to_bot": {"alive": site_age is not None and site_age <= window, "last_ok_seconds_ago": site_age,
                         "last": st.get("site_to_bot")},
         "self_ping": st.get("self_ping"), "telegram": st.get("telegram"),
+        # تشخیص: اثر انگشت کلید (برای مقایسه با لاگ/‌/status ربات)، تماس ردشدهٔ اخیر و پیام‌های «چرا وصل نیست»
+        "fingerprint": cfg["fingerprint"], "config_errors": cfg["config_errors"],
+        "auth_failure": ({"code": (st.get("last_auth_failure") or {}).get("code"), "seconds_ago": age("last_auth_failure_at")}
+                         if st.get("last_auth_failure") else None),
+        "hints": protocol.diagnose(cfg, st, time.time()),
     }
 
 

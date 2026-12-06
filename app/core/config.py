@@ -1,11 +1,14 @@
 import os
 
+from app.botlink.protocol import ConfigError, clean_secret, clean_url
+
 
 class Settings:
     """همه تنظیمات از Environment خوانده می‌شود؛ هیچ مقدار پیش‌فرض محرمانه‌ای وجود ندارد."""
 
     def __init__(self) -> None:
         g = os.environ.get
+        self.config_errors: list[str] = []  # خطاهای قابل‌نمایش در پنل مالک (بدون افشای مقدار)
         self.env = g("APP_ENV", "development")
         self.secret_key = g("SECRET_KEY", "")
         self.data_dir = g("DATA_DIR", "./data")
@@ -23,21 +26,31 @@ class Settings:
         self.s3_region = g("S3_REGION", "auto")
         self.s3_key = g("S3_ACCESS_KEY_ID", "")
         self.s3_secret = g("S3_SECRET_ACCESS_KEY", "")
-        self.telegram_bot_token = g("TELEGRAM_BOT_TOKEN", "")
+        self.telegram_bot_token = clean_secret(g("TELEGRAM_BOT_TOKEN", ""))
         self.telegram_storage_chat_id = g("TELEGRAM_STORAGE_CHAT_ID", "")
         self.telegram_storage_enabled = g("TELEGRAM_STORAGE_ENABLED", "false").lower() in ("1", "true", "yes")
         self.telegram_api_base_url = g("TELEGRAM_API_BASE_URL", "https://api.telegram.org")
         self.payment_provider = g("PAYMENT_PROVIDER", "none")
         # ── اتصال دوطرفهٔ سایت ↔ ربات (keep-alive) ──
-        self.bot_link_enabled = g("BOT_LINK_ENABLED", "true").lower() in ("1", "true", "yes")
-        self.bot_link_secret = g("BOT_LINK_SECRET", "")
-        self.bot_public_url = (g("BOT_PUBLIC_URL", "") or "").strip().rstrip("/")
+        # مقدارها پاک‌سازی می‌شوند: فاصله/خط جدید/گیومهٔ اضافه (کپی از پنل هاست) و نبودن http(s):// باعث می‌شد
+        # بدون هیچ پیام خطایی همهٔ درخواست‌ها ۴۰۱ شوند یا اصلاً ارسال نشوند.
+        self.bot_link_enabled = clean_secret(g("BOT_LINK_ENABLED", "true")).lower() in ("1", "true", "yes")
+        self.bot_link_secret = clean_secret(g("BOT_LINK_SECRET", ""))
+        self.bot_public_url = self._url("BOT_PUBLIC_URL")
         # آدرس عمومی خود سایت؛ روی Render مقدار RENDER_EXTERNAL_URL خودکار ست می‌شود
-        self.public_base_url = ((g("PUBLIC_BASE_URL", "") or g("RENDER_EXTERNAL_URL", "")) or "").strip().rstrip("/")
+        self.public_base_url = self._url("PUBLIC_BASE_URL") or self._url("RENDER_EXTERNAL_URL")
         try:
-            self.bot_link_interval = max(60, int(g("BOT_LINK_INTERVAL_SECONDS", "240")))
+            self.bot_link_interval = max(60, int(clean_secret(g("BOT_LINK_INTERVAL_SECONDS", "240"))))
         except ValueError:
             self.bot_link_interval = 240
+            self.config_errors.append("BOT_LINK_INTERVAL_SECONDS عدد نیست؛ مقدار پیش‌فرض ۲۴۰ استفاده شد")
+
+    def _url(self, name: str) -> str:
+        try:
+            return clean_url(os.environ.get(name, ""), name)
+        except ConfigError as exc:
+            self.config_errors.append(str(exc))
+            return ""
 
     @property
     def is_prod(self) -> bool:

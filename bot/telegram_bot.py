@@ -21,8 +21,6 @@ import time
 import urllib.error
 import urllib.request
 from concurrent.futures import ThreadPoolExecutor
-from urllib.parse import urlparse
-
 import bot_link
 
 log = logging.getLogger("telegram_bot")
@@ -50,7 +48,8 @@ def extract_media(msg):
 
 class Bot(object):
     def __init__(self, token, site_url, secret, api_base="https://api.telegram.org"):
-        self.token, self.site, self.secret = token, site_url.rstrip("/"), secret
+        self.token = token
+        self.client = bot_link.SiteClient(site_url, secret)  # همان کلاینتی که heartbeat هم استفاده می‌کند
         self.api_base = api_base.rstrip("/")
         self.pool = ThreadPoolExecutor(max_workers=4)
         self.stop = threading.Event()
@@ -82,27 +81,26 @@ class Bot(object):
         return self.tg("sendMessage", p)
 
     # ── سایت ──
+    @property
+    def site(self):
+        return self.client.site
+
     def site_post(self, path, body, timeout=75):
-        """POST امضاشده؛ (status, json). timeout بلند چون بیدار شدن سایت خوابیده ~۵۰ ثانیه است."""
-        url = self.site + path
+        """POST امضاشده؛ (status, json). timeout بلند چون بیدار شدن سایت خوابیده ~۵۰ ثانیه است.
+        redirect (مثل http→https) با حفظ متد و بدنه دنبال می‌شود؛ کد دلیل شکست در data["_code"] می‌آید."""
+        rep = None
         for attempt in (1, 2):
-            ts = str(int(time.time()))
-            req = urllib.request.Request(url, data=json.dumps(body).encode(), method="POST", headers={
-                "Content-Type": "application/json", "X-Bot-Link-Ts": ts,
-                "X-Bot-Link-Sig": bot_link._sign(self.secret, ts, "POST", urlparse(url).path)})
-            try:
-                with urllib.request.urlopen(req, timeout=timeout) as r:
-                    return r.status, json.loads(r.read().decode() or "{}")
-            except urllib.error.HTTPError as e:
-                try:
-                    return e.code, json.loads(e.read().decode() or "{}")
-                except Exception:
-                    return e.code, {}
-            except Exception:
-                if attempt == 2:
-                    return 0, {}
-                time.sleep(5)
-        return 0, {}
+            rep = self.client.request("POST", path, body, timeout=timeout)
+            if rep.status != 0 or attempt == 2:
+                break
+            time.sleep(5)
+        data = dict(rep.data)
+        data["_code"] = rep.headers.get(bot_link.HDR_CODE.lower()) or rep.error
+        return rep.status, data
+
+    def why(self, data):
+        """متن فارسی دلیل شکست اتصال (برای پیام به کاربر)."""
+        return bot_link.explain((data or {}).get("_code"))
 
     @staticmethod
     def detail(data, default):
@@ -126,9 +124,9 @@ class Bot(object):
         if st == 200:
             self.say(m["chat"]["id"], "✅ حساب شما به سایت وصل شد.\nحالا هر فایلی بفرستید در «فایل‌های سایت» ذخیره می‌شود.", m["message_id"])
         elif st == 0:
-            self.say(m["chat"]["id"], "⚠️ اتصال به سایت برقرار نشد (شاید در حال بیدار شدن است). چند لحظه بعد دوباره امتحان کنید.", m["message_id"])
+            self.say(m["chat"]["id"], "⚠️ اتصال به سایت برقرار نشد: %s\nچند لحظه بعد دوباره امتحان کنید." % self.why(data), m["message_id"])
         elif st in (401, 503):
-            self.say(m["chat"]["id"], "⚠️ کلید BOT_LINK_SECRET ربات و سایت یکی نیست. به مدیر خبر بدهید.", m["message_id"])
+            self.say(m["chat"]["id"], "⚠️ %s. به مدیر خبر بدهید." % self.why(data), m["message_id"])
         else:
             self.say(m["chat"]["id"], "❌ " + self.detail(data, "اتصال انجام نشد."), m["message_id"])
 
@@ -159,17 +157,24 @@ class Bot(object):
 
     def cmd_status(self, m):
         t0 = time.time()
-        try:
-            with urllib.request.urlopen(self.site + "/health", timeout=75) as r:
-                site = "🟢 سایت در دسترس (%d ms)" % int((time.time() - t0) * 1000) if r.status == 200 else "🔴 سایت پاسخ نامناسب داد"
-        except Exception:
-            site = "🔴 سایت در دسترس نیست"
-        st, _ = self.site_post("/api/bot-link/files", {"telegram_user_id": m["from"]["id"]}, timeout=30)
-        acct = {200: "🟢 حساب شما وصل است", 404: "⚪️ حساب وصل نیست (/link کد)"}.get(st, "🟠 وضعیت حساب نامشخص")
+        rep = self.client.request("GET", "/health", signed=False, timeout=75)
+        if 200 <= rep.status < 300:
+            site = "🟢 سایت در دسترس (%d ms)" % int((time.time() - t0) * 1000)
+        else:
+            site = "🔴 سایت در دسترس نیست: " + bot_link.explain(rep.error or "http_%d" % rep.status)
+        st, data = self.site_post("/api/bot-link/files", {"telegram_user_id": m["from"]["id"]}, timeout=30)
+        if st in (200, 404):
+            acct = {200: "🟢 حساب شما وصل است", 404: "⚪️ حساب وصل نیست (/link کد)"}[st]
+        elif st in (0, 401, 503):
+            acct = "🔴 امضا/اتصال: " + self.why(data)
+        else:
+            acct = "🟠 وضعیت حساب نامشخص"
         ka = ""
         if self.link:
             s = self.link.status
-            ka = "\n" + ("🟢 heartbeat به سایت برقرار" if s.get("site_ok") else "🔴 heartbeat به سایت ناموفق (%s)" % (s.get("site_error") or "هنوز اجرا نشده"))
+            ka = "\n" + ("🟢 heartbeat به سایت برقرار" if s.get("site_ok") else
+                         "🔴 heartbeat به سایت ناموفق: %s" % (s.get("site_error_text") or s.get("site_error") or "هنوز اجرا نشده"))
+            ka += "\n🔑 اثر انگشت کلید: %s" % s.get("fingerprint", "")
         self.say(m["chat"]["id"], site + "\n" + acct + ka, m["message_id"])
 
     def handle_media(self, m, kind, media):
@@ -190,9 +195,9 @@ class Bot(object):
         elif st == 404:
             self.say(cid, "اول باید حساب تلگرام را به سایت وصل کنید:\nدر سایت از «فایل‌ها ← اتصال تلگرام» کد بگیرید و اینجا بفرستید: /link کد", mid)
         elif st == 0:
-            self.say(cid, "⚠️ اتصال به سایت برقرار نشد (شاید در حال بیدار شدن است). یک دقیقه بعد دوباره بفرستید.", mid)
+            self.say(cid, "⚠️ اتصال به سایت برقرار نشد: %s\nیک دقیقه بعد دوباره بفرستید." % self.why(data), mid)
         elif st in (401, 503):
-            self.say(cid, "⚠️ کلید BOT_LINK_SECRET ربات و سایت یکی نیست. به مدیر خبر بدهید.", mid)
+            self.say(cid, "⚠️ %s. به مدیر خبر بدهید." % self.why(data), mid)
         else:
             self.say(cid, "❌ " + self.detail(data, "ذخیره نشد."), mid)
 
@@ -256,11 +261,16 @@ class Bot(object):
 
 def main():
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s %(message)s")
-    token, site, secret = (os.environ.get(k, "") for k in ("TELEGRAM_BOT_TOKEN", "SITE_URL", "BOT_LINK_SECRET"))
-    missing = [k for k, v in (("TELEGRAM_BOT_TOKEN", token), ("SITE_URL", site), ("BOT_LINK_SECRET", secret)) if not v]
-    if missing:
-        raise SystemExit("این متغیرها تنظیم نشده‌اند: " + ", ".join(missing))
-    bot = Bot(token, site, secret, os.environ.get("TELEGRAM_API_BASE_URL", "https://api.telegram.org"))
+    token = bot_link.clean_secret(os.environ.get("TELEGRAM_BOT_TOKEN", ""))
+    if not token:
+        raise SystemExit("TELEGRAM_BOT_TOKEN تنظیم نشده است")
+    if not re.match(r"^\d+:[\w-]{20,}$", token):
+        log.warning("قالب TELEGRAM_BOT_TOKEN عجیب است (باید مثل 123456:ABC... باشد)؛ مطمئن شوید فاصله/گیومهٔ اضافه ندارد")
+    try:
+        cfg = bot_link.load_env()
+    except bot_link.ConfigError as e:
+        raise SystemExit(str(e))
+    bot = Bot(token, cfg["site"], cfg["secret"], bot_link.clean_url(os.environ.get("TELEGRAM_API_BASE_URL", ""), "TELEGRAM_API_BASE_URL") or "https://api.telegram.org")
     bot.link = bot_link.start_from_env()  # keep-alive دوطرفه + سرور /ping برای بیدار نگه داشتن خود ربات
     try:
         bot.run()

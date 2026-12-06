@@ -4,7 +4,7 @@ import time
 
 import pytest
 
-from app.botlink import service
+from app.botlink import protocol, service
 
 SECRET = "s" * 32
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "bot"))
@@ -245,3 +245,63 @@ def test_ingest_cleans_forwarded_copy_when_real_size_too_big(user_a, new_client,
     r = _post(new_client(), "/api/bot-link/ingest", {"telegram_user_id": 4242, "chat_id": 1, "message_id": 1,
                                                    "file_unique_id": "Z", "file_size": 0})
     assert r.status_code == 413 and FakeTG.deleted == [555]
+
+
+# ───────────── تشخیص و پاک‌سازی (بازنویسی اتصال) ─────────────
+def test_rejected_heartbeat_carries_reason_and_owner_sees_it(owner, new_client, secret):
+    service._last_auth_fail_write = 0.0  # throttle را برای تست آزاد می‌کنیم
+    h = _hdr("POST", "/api/bot-link/heartbeat", secret="x" * 32)
+    r = new_client().post("/api/bot-link/heartbeat", csrf=False, json={}, headers=h)
+    assert r.status_code == 401 and r.headers["x-bot-link-code"] == "bad_signature"
+    assert r.headers["x-bot-link-server-time"].isdigit()
+    st = owner.get("/api/admin/bot-link/status").json()
+    assert st["auth_failure"]["code"] == "bad_signature" and st["fingerprint"] == protocol.fingerprint(SECRET)
+    assert any("رد می‌شود" in x["text"] and st["fingerprint"] in x["text"] for x in st["hints"])
+
+
+def test_clock_skew_and_missing_headers_codes(new_client, secret):
+    service._last_auth_fail_write = 0.0
+    c = new_client()
+    r = c.post("/api/bot-link/heartbeat", csrf=False, json={}, headers=_hdr("POST", "/api/bot-link/heartbeat", ts=int(time.time()) - 3600))
+    assert r.status_code == 401 and r.headers["x-bot-link-code"] == "clock_skew"
+    r = c.post("/api/bot-link/heartbeat", csrf=False, json={})
+    assert r.status_code == 401 and r.headers["x-bot-link-code"] == "missing_headers"
+
+
+def test_missing_secret_is_503_with_code(new_client, monkeypatch):
+    monkeypatch.delenv("BOT_LINK_SECRET", raising=False)
+    r = new_client().post("/api/bot-link/heartbeat", csrf=False, json={}, headers=_hdr("POST", "/api/bot-link/heartbeat"))
+    assert r.status_code == 503 and r.headers["x-bot-link-code"] == "no_secret"
+
+
+def test_secret_pasted_with_quotes_and_newline_still_works(new_client, monkeypatch):
+    """کپی از پنل هاست معمولاً گیومه/خط جدید اضافه می‌کند؛ قبلاً همین باعث ۴۰۱ همیشگی بود."""
+    monkeypatch.setenv("BOT_LINK_SECRET", '  "%s"\n' % SECRET)
+    r = new_client().post("/api/bot-link/heartbeat", csrf=False, json={}, headers=_hdr("POST", "/api/bot-link/heartbeat"))
+    assert r.status_code == 200
+
+
+def test_bot_url_without_scheme_is_normalized_and_bad_url_is_reported(owner, monkeypatch, secret):
+    from app.core.config import get_settings
+    monkeypatch.setenv("BOT_PUBLIC_URL", "bot.example.com/")
+    assert get_settings().bot_public_url == "https://bot.example.com"
+    monkeypatch.setenv("BOT_PUBLIC_URL", "ftp://bot.example.com")
+    assert get_settings().bot_public_url == "" and get_settings().config_errors
+    st = owner.get("/api/admin/bot-link/status").json()
+    assert any(x["level"] == "error" and "BOT_PUBLIC_URL" in x["text"] for x in st["hints"])
+
+
+def test_failed_cycle_stores_reason_code_for_the_panel(owner, monkeypatch, secret):
+    monkeypatch.setenv("BOT_PUBLIC_URL", "https://bot.example.com")
+
+    class R:
+        status_code = 401
+        headers = {"x-bot-link-code": "clock_skew"}
+
+        def json(self): return {}
+
+    monkeypatch.setattr(service, "_get", lambda url, headers=None, timeout=60.0: R())
+    res = service.run_cycle(attempts=1, delay=0)
+    assert res["bot"]["error"] == "clock_skew"
+    st = owner.get("/api/admin/bot-link/status").json()
+    assert not st["site_to_bot"]["alive"] and any("سایت به ربات نمی‌رسد" in x["text"] for x in st["hints"])

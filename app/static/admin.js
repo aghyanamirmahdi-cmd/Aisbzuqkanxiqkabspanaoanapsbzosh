@@ -499,8 +499,10 @@ const V = {
           h('div', {}, `کلید مشترک: ${st.secret_configured ? 'تنظیم شده' : 'تنظیم نشده (BOT_LINK_SECRET)'} · آدرس ربات: ${st.bot_url_configured ? 'تنظیم شده' : 'تنظیم نشده (BOT_PUBLIC_URL)'} · فاصله: ${Math.round(st.interval_seconds / 60 * 10) / 10} دقیقه`),
           h('div', {}, `ربات → سایت: ${dot(st.bot_to_site.alive)} · آخرین تماس: ${fmtAge(st.bot_to_site.last_seen_seconds_ago)}${st.bot_to_site.bot_name ? ' · ' + st.bot_to_site.bot_name : ''}`),
           h('div', {}, `سایت → ربات: ${dot(st.site_to_bot.alive)} · آخرین موفقیت: ${fmtAge(st.site_to_bot.last_ok_seconds_ago)}`),
-          h('div', {}, `Telegram Bot API: ${st.telegram ? (st.telegram.ok ? '🟢 ' + (st.telegram.username ? '@' + st.telegram.username : 'برقرار') : '🔴 ' + (st.telegram.error || st.telegram.status || 'خطا')) : 'بررسی نشده'}`));
-        const run = h('button', { class: 'btn sec', type: 'button', onclick: guard(async () => { const r = await api('POST', '/api/admin/bot-link/test'); toast(`ربات: ${r.result.bot ? (r.result.bot.ok ? 'OK' : 'ناموفق') : '—'} · تلگرام: ${r.result.telegram ? (r.result.telegram.ok ? 'OK' : 'ناموفق') : '—'}`); await loadBotLink(); }) }, 'تست همین حالا');
+          h('div', {}, `Telegram Bot API: ${st.telegram ? (st.telegram.ok ? '🟢 ' + (st.telegram.username ? '@' + st.telegram.username : 'برقرار') : '🔴 ' + (st.telegram.error || st.telegram.status || 'خطا')) : 'بررسی نشده'}`),
+          h('div', { class: 'mut', dir: 'ltr' }, `کلید سایت (اثر انگشت): ${st.fingerprint || '—'} — باید با مقدار لاگ ربات یا دستور /status یکی باشد`),
+          ...(st.hints || []).map(x => h('div', {}, (x.level === 'error' ? '🔴 ' : x.level === 'warn' ? '🟠 ' : 'ℹ️ ') + x.text)));
+        const run = h('button', { class: 'btn sec', type: 'button', onclick: guard(async () => { const r = await api('POST', '/api/admin/bot-link/test'); toast(`ربات: ${r.result.bot ? (r.result.bot.ok ? 'OK' : 'ناموفق (' + (r.result.bot.error || r.result.bot.status) + ')') : '—'} · تلگرام: ${r.result.telegram ? (r.result.telegram.ok ? 'OK' : 'ناموفق (' + (r.result.telegram.error || r.result.telegram.status) + ')') : '—'}`); await loadBotLink(); }) }, 'تست همین حالا');
         botlink.replaceChildren(h('h3', {}, 'اتصال ربات ↔ سایت'), lines, h('div', { class: 'row' }, run));
       }).catch(e => { botlink.lastChild.textContent = `وضعیت در دسترس نیست: ${e.message}`; });
       loadBotLink();

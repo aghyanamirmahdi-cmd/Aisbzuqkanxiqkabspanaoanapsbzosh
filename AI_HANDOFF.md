@@ -458,3 +458,11 @@ Baseline پیش از تغییر: `pytest -q -x` → `66 passed, 1 skipped, 1 fai
 Engine registry + shared SDK + Tic-Tac-Toe + pause/resume UI + stale-session cleanup added; no migration.
 pytest was NOT run in this stage (no network in the sandbox) — run `pytest -q tests/test_games.py tests/test_games_stage1.py` first.
 See docs/GAMES_STAGE1_REPORT.md. Next planned: Stage 2 = Memory Cards + Snake engines.
+
+
+## Bot link rewrite (2026-12-06)
+بازنویسی اتصال سایت ↔ ربات؛ بدون migration و بدون تغییر قرارداد API/امضا (ربات/سایت قدیمی همچنان سازگارند).
+- ریشه‌ها (روی کد قبلی بازتولید شد): کلید با whitespace/گیومه ← ۴۰۱ دائمی؛ redirect (POST→GET در urllib، ۳xx=شکست در سمت سایت)؛ ۵۰۳ پروکسی هنگام خواب Render به‌عنوان «کلید اشتباه» رها می‌شد؛ UA پیش‌فرض؛ شکست‌ها بی‌دلیل.
+- فایل‌ها: `app/botlink/protocol.py` (جدید، فقط stdlib: پاک‌سازی، امضا، کد دلیل، `diagnose`)، `service.py` (بدون httpx؛ redirect با امضای تازه؛ `record_auth_failure`)، `router.py` (هدر `X-Bot-Link-Code`/`-Server-Time`؛ status با `fingerprint` و `hints`)، `app/core/config.py` (پاک‌سازی env + `config_errors`)، `bot/bot_link.py` و `bot/telegram_bot.py` (کلاینت مشترک `SiteClient`)، `app/static/admin.js` (نمایش hints/اثر انگشت)، `docs/BOT_LINK.md` (جدول عیب‌یابی).
+- تست: `tests/test_bot_link_client.py` و `tests/test_bot_link_protocol.py` (stdlib؛ بدون fastapi اجرا می‌شوند؛ ۲۱ تست PASS در sandbox). تست‌های FastAPI جدید در انتهای `tests/test_bot_link.py` اضافه شد ولی **اجرا نشده** (در sandbox نصب fastapi ممکن نبود) — اول `pytest -q tests/test_bot_link.py` را اجرا کنید.
+- تست واقعی روی Render/ربات واقعی انجام نشده؛ بعد از Deploy پنل مالک ← «اتصال ربات ↔ سایت» ← «تست همین حالا» و بخش «چرا وصل نیست» را ببینید.
