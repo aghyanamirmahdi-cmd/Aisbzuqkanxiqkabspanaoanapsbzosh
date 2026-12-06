@@ -95,7 +95,7 @@ def test_requires_login_and_module(new_client, owner):
     assert new_client().get(f"{B}/projects").status_code == 401
     mid = next(m["id"] for m in owner.get("/api/admin/modules").json() if m["key"] == "smart_screen")
     assert owner.patch(f"/api/admin/modules/{mid}", json={"is_active": False}).status_code == 200
-    u = new_client(); u.register("x@example.test")
+    u = new_client(); u.register("x@example.com")
     assert u.get(f"{B}/projects").status_code in (403, 404)
 
 

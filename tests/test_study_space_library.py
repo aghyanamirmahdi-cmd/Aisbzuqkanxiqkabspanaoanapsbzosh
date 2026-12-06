@@ -21,7 +21,7 @@ def blob(c, fid):
 
 @pytest.fixture()
 def user_c(new_client):
-    c = new_client(); assert c.register("c@example.test").status_code == 201; return c
+    c = new_client(); assert c.register("c@example.com").status_code == 201; return c
 
 
 def test_upload_validation(user_a):

@@ -2,7 +2,7 @@ import os
 import tempfile
 
 os.environ.update(APP_ENV="test", SECRET_KEY="x" * 40, DATABASE_URL="sqlite+pysqlite://",
-                  OWNER_EMAIL="owner@example.test", OWNER_PASSWORD="Owner-Pass-12345",
+                  OWNER_EMAIL="owner@example.com", OWNER_PASSWORD="Owner-Pass-12345",
                   FILES_DIR=tempfile.mkdtemp(), RUN_MIGRATIONS="0")
 
 import pytest
@@ -34,6 +34,8 @@ class Client:
     def delete(self, url, **kw): return self.req("DELETE", url, **kw)
 
     def login(self, email, pw):
+        # Logout clears the session including CSRF; obtain a fresh pre-login token.
+        self.csrf = self.c.get("/api/auth/csrf").json()["csrf"]
         r = self.post("/api/auth/login", json={"email": email, "password": pw})
         if r.status_code == 200:
             self.csrf = r.json()["csrf"]
@@ -64,15 +66,15 @@ def new_client(app):
 @pytest.fixture()
 def owner(new_client):
     c = new_client()
-    assert c.login("owner@example.test", "Owner-Pass-12345").status_code == 200
+    assert c.login("owner@example.com", "Owner-Pass-12345").status_code == 200
     return c
 
 
 @pytest.fixture()
 def user_a(new_client):
-    c = new_client(); assert c.register("a@example.test").status_code == 201; return c
+    c = new_client(); assert c.register("a@example.com").status_code == 201; return c
 
 
 @pytest.fixture()
 def user_b(new_client):
-    c = new_client(); assert c.register("b@example.test").status_code == 201; return c
+    c = new_client(); assert c.register("b@example.com").status_code == 201; return c

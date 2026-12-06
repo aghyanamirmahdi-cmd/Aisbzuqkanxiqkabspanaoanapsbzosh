@@ -14,6 +14,11 @@ def check_access(db: Session, user: User, m: Module) -> tuple[bool, str]:
         return False, "inactive"
     if user.role == OWNER:
         return True, "owner"
+    if m.key == "question_bank":
+        from app.modules.impl.question_bank.models import QBUserAccess
+        qb_access = db.scalar(select(QBUserAccess).where(QBUserAccess.user_id == user.id, QBUserAccess.enabled.is_(True)))
+        if not qb_access:
+            return False, "question_bank_access_required"
     if ROLE_RANK[user.role] < ROLE_RANK[m.min_role]:
         return False, "role"
     if not m.is_paid:

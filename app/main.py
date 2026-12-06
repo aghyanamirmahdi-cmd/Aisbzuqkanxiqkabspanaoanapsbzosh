@@ -20,6 +20,7 @@ from app.files.router import router as files_router
 from app.modules.impl import anki, mindtrack, study, tools
 from app.modules.impl.smart_screen.router import router as smart_screen_router
 from app.modules.impl.study_space.router import router as study_space_router
+from app.modules.impl.question_bank.router import router as question_bank_router
 from app.modules.registry import seed_builtin
 from app.modules.router import admin_router as modules_admin_router, router as modules_router
 from app.notifications.router import router as notif_router
@@ -115,7 +116,7 @@ def create_app() -> FastAPI:
         return {"status": "ok"}
 
     for r in (auth_router, users_router, modules_router, modules_admin_router, subs_router, files_router,
-              notif_router, admin_router, study.router, tools.router, mindtrack.router, anki.router, smart_screen_router, study_space_router):
+              notif_router, admin_router, study.router, tools.router, mindtrack.router, anki.router, smart_screen_router, study_space_router, question_bank_router):
         app.include_router(r)
 
     app.mount("/static", StaticFiles(directory=STATIC), name="static")

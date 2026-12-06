@@ -14,7 +14,7 @@ HTML = ("<!doctype html><html><head><title>t</title></head><body><p>سوال</p>
 
 @pytest.fixture()
 def user_c(new_client):
-    c = new_client(); assert c.register("c@example.test").status_code == 201; return c
+    c = new_client(); assert c.register("c@example.com").status_code == 201; return c
 
 
 def mk(c, **kw):

@@ -40,7 +40,7 @@ async function start() {
 async function refreshDash() {
   dash = await api('GET', '/api/me/dashboard'); mods = dash.modules;
   const own = state.user.role === 'owner', run = async () => { await api('POST', '/api/auth/logout'); location.reload(); };
-  const ms = mods.filter(m => m.access && VIEWS['m:' + m.key]).map(m => ({ key: 'm:' + m.key, icon: m.key === 'study' ? 'cap' : m.key === 'mindtrack' ? 'activity' : m.key === 'anki' ? 'card' : m.key === 'smart_screen' ? 'search' : 'tool', label: m.name }));
+  const ms = mods.filter(m => m.access && VIEWS['m:' + m.key]).map(m => ({ key: 'm:' + m.key, icon: m.key === 'study' ? 'cap' : m.key === 'mindtrack' ? 'activity' : m.key === 'anki' ? 'card' : m.key === 'smart_screen' ? 'search' : m.key === 'question_bank' ? 'file' : 'tool', label: m.name }));
   const core = [{ key: 'home', icon: 'home', label: 'داشبورد' }, { key: 'notes', icon: 'note', label: 'یادداشت‌ها' }, { key: 'files', icon: 'file', label: 'فایل‌ها' }, { key: 'notifs', icon: 'bell', label: 'اعلان‌ها', badge: dash.unread }];
   sh.rebuild([{ items: core }, ms.length ? { title: 'ماژول‌ها', items: ms } : { items: [] }, { title: 'حساب', items: [{ key: 'activity', icon: 'activity', label: 'فعالیت‌ها' }, { key: 'settings', icon: 'settings', label: 'تنظیمات' }] }],
     core, [{ icon: 'moon', label: 'حالت تاریک/روشن', run: async () => sh.themeBtn.click() }, ...(own ? [{ href: '/admin', icon: 'shield', label: 'پنل سازنده' }] : []), { icon: 'out', label: 'خروج', run }]);
@@ -174,6 +174,14 @@ VIEWS['m:smart_screen'] = main => {
   if (!document.getElementById('ss-css')) document.head.append(h('link', { id: 'ss-css', rel: 'stylesheet', href: '/static/smart-screen/smart-screen.css' }));
   const wrap = h('div', {}, h('div', { class: 'sk line' }), h('span', { class: 'sr' }, 'در حال بارگذاری…'));
   const run = () => import('/static/smart-screen/smart-screen.js').then(m => m.mount(wrap, { onLeave }))
+    .catch(e => wrap.replaceChildren(errorState(e, () => { wrap.replaceChildren(h('div', { class: 'sk line' })); run(); })));
+  main.append(wrap); run();
+};
+
+VIEWS['m:question_bank'] = main => {
+  if (!document.getElementById('qb-css')) document.head.append(h('link', { id: 'qb-css', rel: 'stylesheet', href: '/static/question-bank/question-bank.css' }));
+  const wrap = h('div', {}, h('div', { class: 'sk line' }), h('span', { class: 'sr' }, 'در حال بارگذاری…'));
+  const run = () => import('/static/question-bank/question-bank.js').then(m => m.mount(wrap, { user: state.user }))
     .catch(e => wrap.replaceChildren(errorState(e, () => { wrap.replaceChildren(h('div', { class: 'sk line' })); run(); })));
   main.append(wrap); run();
 };

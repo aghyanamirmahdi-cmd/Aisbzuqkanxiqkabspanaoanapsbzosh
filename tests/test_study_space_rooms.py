@@ -17,7 +17,7 @@ def ids(c, **params):
 
 @pytest.fixture()
 def user_c(new_client):
-    c = new_client(); assert c.register("c@example.test").status_code == 201; return c
+    c = new_client(); assert c.register("c@example.com").status_code == 201; return c
 
 
 def test_private_room_is_invisible_to_outsiders(user_a, user_b):

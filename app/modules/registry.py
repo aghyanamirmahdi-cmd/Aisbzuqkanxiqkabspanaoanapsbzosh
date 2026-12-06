@@ -20,6 +20,9 @@ IMPLEMENTATIONS = {
     "study_space": dict(name="StudySpace | فضای مطالعه", icon="📚", category="education",
                         description="اتاق‌های مطالعه‌ی انفرادی و گروهی، کتابخانه‌ی مشترک، تایمر تمرکز و آمار مطالعه",
                         route="/m/study_space", is_paid=False),
+    "question_bank": dict(name="بانک تست و آزمون‌ساز", icon="📝", category="education",
+                          description="بانک مرکزی سؤال، مدیریت و بازبینی سؤال‌ها، ساخت آزمون و تحلیل نتایج",
+                          route="/m/question_bank", is_paid=False),
 }
 
 
