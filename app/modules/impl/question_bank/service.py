@@ -49,21 +49,29 @@ def fingerprint(text: str, qtype: str) -> str:
     normalized = ' '.join((text or '').casefold().split())
     return hashlib.sha256((qtype+'|'+normalized).encode()).hexdigest()
 
+def _is_index(i):
+    return isinstance(i,int) and not isinstance(i,bool)
+
 def validate_question(data: dict):
-    qtype = data.get('question_type','single_choice')
-    if qtype not in {'single_choice','multiple_choice','true_false','essay'}: raise HTTPException(422,'نوع سؤال نامعتبر است')
-    text = str(data.get('text','')).strip()
+    if not isinstance(data,dict): raise HTTPException(422,'ساختار سؤال نامعتبر است؛ هر ردیف باید یک شیء باشد')
+    qtype = data.get('question_type') or 'single_choice'
+    if qtype not in {'single_choice','multiple_choice','true_false','essay'}: raise HTTPException(422,'نوع سؤال نامعتبر است؛ مقدارهای مجاز: single_choice، multiple_choice، true_false، essay')
+    text = str(data.get('text','') or '').strip()
     if not text or len(text)>20000: raise HTTPException(422,'متن سؤال الزامی است و باید کمتر از ۲۰۰۰۰ نویسه باشد')
     opts = data.get('options') or []
     if qtype in {'single_choice','multiple_choice'}:
         if not isinstance(opts,list) or len(opts)<2 or len(opts)>12: raise HTTPException(422,'تعداد گزینه‌ها باید بین ۲ تا ۱۲ باشد')
         if any(not isinstance(x,dict) or not str(x.get('body','')).strip() for x in opts): raise HTTPException(422,'متن همه گزینه‌ها الزامی است')
         key = data.get('answer_key') or {}
+        if not isinstance(key,dict): raise HTTPException(422,'کلید پاسخ معتبر نیست')
         ids = key.get('correct', [])
-        if not isinstance(ids,list) or not ids or any(not isinstance(i,int) or i<0 or i>=len(opts) for i in ids): raise HTTPException(422,'کلید پاسخ معتبر نیست')
+        if not isinstance(ids,list) or not ids or any(not _is_index(i) or i<0 or i>=len(opts) for i in ids): raise HTTPException(422,'کلید پاسخ معتبر نیست؛ اندیس گزینهٔ صحیح باید از ۰ تا %d باشد'%(len(opts)-1))
+        if len(set(ids))!=len(ids): raise HTTPException(422,'گزینهٔ صحیح تکراری است')
         if qtype == 'single_choice' and len(ids)!=1: raise HTTPException(422,'سؤال تک‌گزینه‌ای باید دقیقاً یک پاسخ صحیح داشته باشد')
     elif qtype == 'true_false':
-        if (data.get('answer_key') or {}).get('value') not in [True,False]: raise HTTPException(422,'پاسخ درست/نادرست الزامی است')
+        # توجه: 1 و 0 در پایتون با True/False برابرند؛ فقط bool واقعی پذیرفته می‌شود تا نمره‌دهی (is) درست کار کند.
+        ak=data.get('answer_key') or {}
+        if not isinstance(ak,dict) or not isinstance(ak.get('value'),bool): raise HTTPException(422,'پاسخ درست/نادرست الزامی است')
     return qtype,text,opts
 
 def subject_allowed(db,user,subject_id,category_id=None):

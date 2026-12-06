@@ -21,6 +21,10 @@ IMPLEMENTATIONS = {
     "question_bank": dict(name="بانک تست و آزمون‌ساز", icon="📝", category="education",
                           description="بانک مرکزی سؤال، مدیریت و بازبینی سؤال‌ها، ساخت آزمون و تحلیل نتایج",
                           route="/m/question_bank", is_paid=False),
+    "marketplace": dict(name="فروشگاه‌ها", icon="🛍️", category="commerce",
+                        description="بازار چندفروشندگی، مدیریت فروشگاه و محصولات و سبد خرید", route="/m/marketplace", is_paid=False),
+    "games": dict(name="مرکز بازی‌ها", icon="🎮", category="entertainment",
+                   description="کتابخانهٔ بازی‌های مستقل با دسترسی و آمار اختصاصی", route="/m/games", is_paid=False),
 }
 
 

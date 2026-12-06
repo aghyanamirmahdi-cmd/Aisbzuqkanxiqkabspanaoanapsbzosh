@@ -277,7 +277,9 @@ def question_history(qid:int,user:User=Depends(current_user),db:Session=Depends(
 
 @router.get('/difficulties')
 def difficulties(user:User=Depends(current_user),db:Session=Depends(get_db)):
-    require_cap(db,user,'view_bank');return [{'id':d.id,'title':d.title,'weight':d.weight} for d in db.scalars(select(QBDifficulty).where(QBDifficulty.is_active==True)).all()]
+    caps=capabilities(db,user)
+    if not ({'view_bank','create_exam','create_question'}&caps):raise HTTPException(403,'مجوز انجام این عملیات را ندارید')
+    return [{'id':d.id,'title':d.title,'weight':d.weight} for d in db.scalars(select(QBDifficulty).where(QBDifficulty.is_active==True)).all()]
 
 @router.post('/difficulties')
 def create_difficulty(body:dict,user:User=Depends(current_user),db:Session=Depends(get_db)):
@@ -316,7 +318,7 @@ def create_exam(body:dict,user:User=Depends(current_user),db:Session=Depends(get
     for i,q in enumerate(qs):
         options=[{'body':o.body,'image_id':o.image_id} for o in db.scalars(select(QBQuestionOption).where(QBQuestionOption.question_id==q.id).order_by(QBQuestionOption.sort_order)).all()]
         db.add(QBExamVersionQuestion(version_id=ver.id,question_id=q.id,position=i,snapshot={'question_type':q.question_type,'text':q.text,'image_id':q.image_id,'options':options,'explanation':q.explanation,'source':q.source,'subject_id':q.subject_id,'category_id':q.category_id},answer_key=q.answer_key,points=1.0))
-    db.commit();return {'id':exam.id,'version':1,'status':exam.status}
+    db.commit();return {'id':exam.id,'title':exam.title,'version':1,'status':exam.status}
 
 @router.post('/exams/build-random')
 def build_random_exam(body:dict,user:User=Depends(current_user),db:Session=Depends(get_db)):
@@ -373,7 +375,7 @@ def build_random_exam(body:dict,user:User=Depends(current_user),db:Session=Depen
     for i,q in enumerate(chosen):
         opts=[{'body':o.body,'image_id':o.image_id} for o in db.scalars(select(QBQuestionOption).where(QBQuestionOption.question_id==q.id).order_by(QBQuestionOption.sort_order)).all()]
         db.add(QBExamVersionQuestion(version_id=ver.id,question_id=q.id,position=i,snapshot={'question_type':q.question_type,'text':q.text,'image_id':q.image_id,'options':opts,'explanation':q.explanation,'source':q.source,'subject_id':q.subject_id,'category_id':q.category_id},answer_key=q.answer_key,points=1.0))
-    db.commit();return {'id':exam.id,'version':1,'question_count':len(chosen),'status':'draft','difficulty_mix':mix}
+    db.commit();return {'id':exam.id,'title':exam.title,'version':1,'question_count':len(chosen),'status':'draft','difficulty_mix':mix}
 
 @router.get('/exams')
 def exams(user:User=Depends(current_user),db:Session=Depends(get_db)):
@@ -621,49 +623,122 @@ def set_access(uid:int,body:dict,user:User=Depends(require_owner),db:Session=Dep
     log(db,user,'user_access.update','user',uid,{'enabled':row.enabled,'role':role,'scopes':len(scope_rows)})
     db.commit();return {'ok':True}
 
+class _ImportLookup:
+    """تبدیل عنوان درس/مبحث/سطح به شناسه برای ورود گروهی (بدون حساسیت به فاصله و حروف)."""
+    def __init__(self, db):
+        self.db=db;self._subjects=None;self._difficulties=None;self._cats={}
+    @staticmethod
+    def _norm(x):return ' '.join(str(x or '').replace('\u200c',' ').casefold().split())
+    def subject_id(self,title):
+        if self._subjects is None:
+            self._subjects={}
+            for x in self.db.scalars(select(QBSubject).where(QBSubject.is_active==True)).all():self._subjects.setdefault(self._norm(x.title),[]).append(x.id)
+        ids=self._subjects.get(self._norm(title),[])
+        if not ids:raise ValueError(f'درس «{title}» پیدا نشد؛ عنوان دقیق درس یا subject_id را بنویسید')
+        if len(ids)>1:raise ValueError(f'چند درس با عنوان «{title}» وجود دارد؛ از subject_id استفاده کنید')
+        return ids[0]
+    def category_id(self,subject_id,path):
+        cats=self._cats.get(subject_id)
+        if cats is None:
+            cats=self._cats[subject_id]=self.db.scalars(select(QBCategory).where(QBCategory.subject_id==subject_id,QBCategory.is_active==True)).all()
+        parts=[self._norm(p) for p in str(path).replace('/','>').split('>') if p.strip()]
+        if not parts:return None
+        parent=None
+        for i,part in enumerate(parts):
+            found=[c for c in cats if self._norm(c.title)==part and ((parent is None and (len(parts)==1 or c.parent_id is None)) or (parent is not None and c.parent_id==parent))]
+            if not found and i==0 and len(parts)>1:found=[c for c in cats if self._norm(c.title)==part]
+            if not found:raise ValueError(f'مبحث «{path}» در این درس پیدا نشد')
+            if len(found)>1:raise ValueError(f'چند مبحث با عنوان «{path}» وجود دارد؛ از category_id یا مسیر «والد > فرزند» استفاده کنید')
+            parent=found[0].id
+        return parent
+    def difficulty_id(self,title):
+        if self._difficulties is None:
+            self._difficulties={self._norm(x.title):x.id for x in self.db.scalars(select(QBDifficulty).where(QBDifficulty.is_active==True)).all()}
+        did=self._difficulties.get(self._norm(title))
+        if did is None:raise ValueError(f'سطح دشواری «{title}» تعریف نشده است')
+        return did
+
+def _read_csv_rows(data:bytes):
+    text=data.decode('utf-8-sig')
+    sample=text[:4096].splitlines()[0] if text.strip() else ''
+    delimiter=max([',',';','\t'],key=sample.count) if sample else ','
+    reader=csv.DictReader(io.StringIO(text),delimiter=delimiter)
+    if not reader.fieldnames:raise ValueError('فایل CSV سطر عنوان (header) ندارد')
+    rows=[]
+    for raw in reader:
+        item={k.strip():v for k,v in raw.items() if isinstance(k,str) and k.strip()}   # ستون‌های اضافه (کلید None) نادیده گرفته می‌شود
+        if any(str(v or '').strip() for v in item.values()):rows.append(item)
+    return rows
+
+@router.get('/imports/guide')
+def import_guide(user:User=Depends(current_user),db:Session=Depends(get_db)):
+    """راهنمای قالب ورودی + فهرست درس‌ها/مبحث‌ها/سطوح که کاربر می‌تواند در فایل به‌کار ببرد."""
+    require_cap(db,user,'create_question')
+    from .importer import EXAMPLE_ROWS,FIELD_GUIDE
+    subs=[]
+    for s in db.scalars(select(QBSubject).where(QBSubject.is_active==True).order_by(QBSubject.title)).all():
+        cats=db.scalars(select(QBCategory).where(QBCategory.subject_id==s.id,QBCategory.is_active==True).order_by(QBCategory.sort_order,QBCategory.id)).all()
+        if not (can_scope(db,user,s.id,None) or any(can_scope(db,user,s.id,c.id) for c in cats)):continue
+        subs.append({'id':s.id,'title':s.title,'categories':[{'id':c.id,'title':c.title,'parent_id':c.parent_id} for c in cats if can_scope(db,user,s.id,c.id)]})
+    diffs=[{'id':d.id,'title':d.title} for d in db.scalars(select(QBDifficulty).where(QBDifficulty.is_active==True)).all()]
+    example=[dict(r) for r in EXAMPLE_ROWS]
+    if subs:   # نمونه با نام درس واقعی کاربر ساخته شود تا مستقیماً قابل استفاده باشد
+        for r in example:r['subject']=subs[0]['title']
+        cat=subs[0]['categories'][0]['title'] if subs[0]['categories'] else None
+        for r in example:
+            if cat:r['category']=cat
+            else:r.pop('category',None)
+        if diffs:example[0]['difficulty']=diffs[0]['title']
+        else:example[0].pop('difficulty',None)
+    else:
+        for r in example:r.pop('category',None);r.pop('difficulty',None)
+    return {'fields':FIELD_GUIDE,'example':example,'subjects':subs,'difficulties':diffs,'limits':{'max_rows':400,'max_bytes':5*1024*1024}}
+
 @router.post('/imports/file')
 async def import_file(file:UploadFile=File(...),user:User=Depends(current_user),db:Session=Depends(get_db)):
-    require_cap(db,user,'create_question');rate_limit(f'qb:import:{user.id}',10,3600);name=(file.filename or '').lower();data=await file.read(5*1024*1024+1)
+    from .importer import extract_rows
+    require_cap(db,user,'create_question');rate_limit(f'qb:import:{user.id}',30,3600);name=(file.filename or '').lower();data=await file.read(5*1024*1024+1)
     if len(data)>5*1024*1024:raise HTTPException(413,'حداکثر حجم فایل واردسازی ۵ مگابایت است')
     try:
         if name.endswith('.json'):
-            parsed=json.loads(data.decode('utf-8-sig'));rows=parsed.get('rows',[]) if isinstance(parsed,dict) else parsed;fmt='json'
+            rows=extract_rows(json.loads(data.decode('utf-8-sig')));fmt='json'
         elif name.endswith('.csv'):
-            text=data.decode('utf-8-sig');reader=csv.DictReader(io.StringIO(text));rows=[]
-            for raw in reader:
-                item=dict(raw)
-                for key in ('options','answer_key'):
-                    if item.get(key):item[key]=json.loads(item[key])
-                for key in ('subject_id','category_id','difficulty_id'):
-                    if item.get(key):item[key]=int(item[key])
-                rows.append(item)
-            fmt='csv'
+            rows=_read_csv_rows(data);fmt='csv'
         else:raise HTTPException(415,'فقط فایل CSV یا JSON مجاز است')
     except HTTPException:raise
+    except UnicodeDecodeError:raise HTTPException(422,'فایل با کدگذاری UTF-8 ذخیره نشده است؛ آن را با UTF-8 ذخیره کنید (در Excel: CSV UTF-8)')
+    except json.JSONDecodeError as exc:raise HTTPException(422,f'JSON معتبر نیست: {exc.msg} (خط {exc.lineno}، ستون {exc.colno})')
+    except ValueError as exc:raise HTTPException(422,str(exc))
     except Exception:raise HTTPException(422,'ساختار فایل قابل‌خواندن نیست؛ ستون‌های CSV و JSON را بررسی کنید')
-    if not isinstance(rows,list):raise HTTPException(422,'ساختار فایل باید شامل آرایه سؤال‌ها باشد')
     return import_preview({'format':fmt,'rows':rows},user,db)
 
 @router.post('/imports/preview')
 def import_preview(body:dict,user:User=Depends(current_user),db:Session=Depends(get_db)):
-    require_cap(db,user,'create_question');rate_limit(f'qb:import:{user.id}',10,3600)
+    from .importer import normalize_row,extract_rows
+    require_cap(db,user,'create_question');rate_limit(f'qb:import:{user.id}',30,3600)
     fmt=body.get('format','json'); rows=body.get('rows')
+    if isinstance(rows,dict):
+        try:rows=extract_rows(rows)
+        except ValueError as exc:raise HTTPException(422,str(exc))
     if fmt not in {'json','csv'} or not isinstance(rows,list) or not rows or len(rows)>400:
         raise HTTPException(422,'فایل باید شامل ۱ تا ۴۰۰ ردیف JSON/CSV معتبر باشد')
-    report=[]; valid=[]; seen_fingerprints=set()
+    lookup=_ImportLookup(db);report=[]; valid=[]; seen_fingerprints=set()
     for i,row in enumerate(rows):
         try:
-            qtype,txt,opts=validate_question(row);sid=int(row.get('subject_id') or 0);_subject(db,sid);cid=row.get('category_id')
-            if cid:_category(db,int(cid),sid)
-            subject_allowed(db,user,sid,int(cid) if cid else None)
+            norm=normalize_row(row,lookup)
+            qtype,txt,opts=validate_question(norm);sid=norm['subject_id'];_subject(db,sid);cid=norm['category_id']
+            if cid:_category(db,cid,sid)
+            if norm['difficulty_id'] and not db.scalar(select(QBDifficulty.id).where(QBDifficulty.id==norm['difficulty_id'],QBDifficulty.is_active==True)):raise ValueError('سطح دشواری نامعتبر است')
+            subject_allowed(db,user,sid,cid)
             fp=fingerprint(txt,qtype); duplicate=bool(db.scalar(select(QBQuestion.id).where(QBQuestion.fingerprint==fp,QBQuestion.is_deleted==False))) or fp in seen_fingerprints
-            if duplicate: raise ValueError('سؤال تکراری است')
+            if duplicate: raise ValueError('سؤال تکراری است (متن مشابه در بانک یا در همین فایل وجود دارد)')
             seen_fingerprints.add(fp)
-            valid.append({**row,'question_type':qtype,'text':txt,'options':opts,'fingerprint':fp})
-            report.append({'row':i+1,'valid':True,'duplicate':False})
+            valid.append({**norm,'question_type':qtype,'text':txt,'options':opts,'fingerprint':fp})
+            report.append({'row':i+1,'valid':True,'duplicate':False,'type':qtype,'text':txt[:80]})
         except Exception as exc:
-            message=exc.detail if isinstance(exc,HTTPException) else str(exc)
-            report.append({'row':i+1,'valid':False,'error':str(message)[:300]})
+            db.rollback() if not isinstance(exc,(HTTPException,ValueError)) else None
+            message=exc.detail if isinstance(exc,HTTPException) else (str(exc) if isinstance(exc,ValueError) else 'خطای غیرمنتظره در بررسی این ردیف')
+            report.append({'row':i+1,'valid':False,'duplicate':'تکراری' in str(message),'error':str(message)[:300],'text':str((row.get('text') or row.get('question') or '') if isinstance(row,dict) else '')[:80]})
     batch=QBImportBatch(user_id=user.id,format=fmt,status='preview' if len(valid)==len(rows) else 'invalid',rows=valid);db.add(batch);db.commit()
     return {'batch_id':batch.id,'valid_count':len(valid),'error_count':len(rows)-len(valid),'rows':report,'can_commit':len(valid)==len(rows)}
 

@@ -2,7 +2,7 @@ import { h, api, state, toast, guard, applyTheme, fmt, fa, bytes, ico, badge, fi
 const root = document.getElementById('root');
 document.documentElement.dataset.app = 'admin';
 hooks.on401 = () => { location.href = '/'; };
-const G = [['نمای کلی', [['stats', 'داشبورد', 'grid']]], ['مدیریت', [['users', 'کاربران', 'users'], ['modules', 'ماژول‌ها', 'box'], ['plans', 'پلن‌ها و تخفیف', 'tag'], ['payments', 'پرداخت‌ها', 'card'], ['files', 'فایل‌ها', 'file'], ['notify', 'اعلان‌ها', 'send']]],
+const G = [['نمای کلی', [['stats', 'داشبورد', 'grid']]], ['مدیریت', [['users', 'کاربران', 'users'], ['modules', 'ماژول‌ها', 'box'], ['plans', 'پلن‌ها و تخفیف', 'tag'], ['payments', 'پرداخت‌ها', 'card'], ['files', 'فایل‌ها', 'file'], ['games', 'مرکز بازی‌ها', 'gamepad-2'], ['notify', 'اعلان‌ها', 'send']]],
   ['گزارش‌ها', [['audit', 'تغییرات مدیریتی', 'list'], ['activity', 'فعالیت کاربران', 'activity'], ['errors', 'خطاها', 'alert'], ['security', 'رویدادهای امنیتی', 'shield']]], ['', [['settings', 'تنظیمات', 'settings']]]];
 let sh, cur = 'stats', gen = 0;
 async function boot() {
@@ -283,6 +283,200 @@ const V = {
   activity: logView('/api/admin/logs/activity', [['کاربر', r => fa(r.user_id)], ['اقدام', r => r.action], ['زمان', r => fmt(r.created_at)]]),
   errors: logView('/api/admin/logs/errors', [['مسیر', r => h('span', { dir: 'ltr' }, r.path)], ['پیام', r => r.message], ['زمان', r => fmt(r.created_at)]]),
   security: logView('/api/admin/logs/security', [['نوع', r => r.kind], ['ایمیل', r => h('span', { dir: 'ltr' }, r.email)], ['IP', r => h('span', { dir: 'ltr' }, r.ip)], ['زمان', r => fmt(r.created_at)]]),
+  async games(box) {
+    const API = '/api/m/games';
+    const summary = h('div', { class: 'grid' });
+    const perGameStats = h('div');
+    const list = h('div', { class: 'stack' });
+    const activityBox = h('div');
+    let renderGameRows = () => {};
+    const gameSearch = h('input', { type: 'search', class: 'input', placeholder: 'جست‌وجوی نام، شناسه یا دسته‌بندی بازی…',
+      'aria-label': 'جست‌وجوی بازی', oninput: () => renderGameRows() });
+    const gameStatus = h('select', { class: 'input', 'aria-label': 'فیلتر وضعیت بازی', onchange: () => renderGameRows() },
+      h('option', { value: 'all' }, 'همه وضعیت‌ها'), h('option', { value: 'draft' }, 'پیش‌نویس'),
+      h('option', { value: 'published' }, 'منتشرشده'), h('option', { value: 'archived' }, 'بایگانی‌شده'),
+      h('option', { value: 'disabled' }, 'غیرفعال'));
+    const userId = inp('number', { min: '1', placeholder: 'شناسه کاربر برای مشاهده فعالیت' });
+    const loadActivity = h('button', { class: 'btn sec', type: 'button', onclick: guard(async () => {
+      if (!(+userId.value > 0)) { toast('شناسه کاربر معتبر وارد کنید', true); return; }
+      const rows = await api('GET', API + '/admin/users/' + userId.value + '/activity');
+      activityBox.replaceChildren(rows.length ? dataTable({ rows, search: false, cols: [
+        ['بازی', r => r.game_name], ['وضعیت', r => r.status], ['امتیاز', r => r.score == null ? '—' : fa(r.score)],
+        ['مدت', r => fa(r.duration_seconds) + ' ثانیه'], ['زمان شروع', r => fmt(r.started_at)],
+      ] }) : empty('activity', 'فعالیتی ثبت نشده است'));
+    }) }, 'نمایش فعالیت');
+    box.append(h('div', { class: 'card stack' }, h('h3', {}, 'گزارش کلی بازی‌ها'), summary,
+      h('h4', {}, 'آمار به‌ازای هر بازی'), perGameStats),
+      h('div', { class: 'card stack' }, h('h3', {}, 'فعالیت یک کاربر'), h('div', { class: 'row' }, field('شناسه کاربر', userId), loadActivity), activityBox));
+
+    const createFields = () => ({
+      slug: F('شناسه انگلیسی (slug)', 'text', { dir: 'ltr', placeholder: 'reaction-challenge' }),
+      name: F('نام بازی'), description: F('توضیح کوتاه'), instructions: F('راهنمای بازی'),
+      category: F('دسته‌بندی'), thumbnail_url: F('نشانی تصویر (اختیاری)', 'url', { dir: 'ltr' }),
+      version: F('نسخه', 'text', { value: '1.0.0', dir: 'ltr' }),
+      display_order: F('ترتیب نمایش', 'number', { min: 0, value: '100' }),
+      supported_devices: h('select', { multiple: true, size: 4, 'aria-label': 'دستگاه‌های پشتیبانی‌شده' },
+        ...[['android', 'اندروید'], ['ios', 'iOS'], ['desktop', 'رایانه'], ['tablet', 'تبلت']].map(([value, label]) =>
+          h('option', { value, selected: true }, label))),
+    });
+    const create = h('button', { class: 'btn', type: 'button', onclick: guard(async () => {
+      const fs = createFields();
+      const entryPoints = await api('GET', API + '/admin/entrypoints');
+      fs.entry_point = h('select', { class: 'input', 'aria-label': 'موتور بازی داخلی' },
+        ...entryPoints.map(e => h('option', { value: e.key }, e.title + ' (' + e.key + ')')));
+      const modal = openModal('افزودن بازی داخلی', h('p', { class: 'mut' }, 'در این نسخه فقط بازی‌های داخلی تأییدشده قابل ثبت هستند. بارگذاری و اجرای فایل اجرایی آزاد پشتیبانی نمی‌شود.'));
+      const form = h('form', { class: 'stack', onsubmit: guard(async e => {
+        e.preventDefault();
+        const valid = [fs.slug, fs.name].map(f => f.setError(f.i.value.trim() ? '' : 'این فیلد لازم است'));
+        if (valid.includes(false)) return;
+        await api('POST', API + '/admin/games', {
+          slug: fs.slug.i.value.trim(), name: fs.name.i.value.trim(), description: fs.description.i.value,
+          instructions: fs.instructions.i.value, category: fs.category.i.value || 'عمومی',
+          thumbnail_url: fs.thumbnail_url.i.value.trim(), version: fs.version.i.value.trim() || '1.0.0',
+          entry_point: fs.entry_point.value, supported_devices: [...fs.supported_devices.selectedOptions].map(o => o.value),
+          display_order: Number(fs.display_order.i.value || 100)
+        });
+        toast('بازی به‌صورت پیش‌نویس ثبت شد'); modal.close(); await refreshGames();
+      }) },
+        field('موتور بازی (فهرست تأییدشدهٔ برنامه)', fs.entry_point),
+        h('div', { class: 'grid two' }, fs.slug, fs.name, fs.category, fs.version, fs.thumbnail_url, fs.display_order),
+        fs.description, fs.instructions, field('دستگاه‌های پشتیبانی‌شده (چند انتخاب)', fs.supported_devices),
+        h('div', { class: 'row end' }, h('button', { class: 'btn', type: 'submit' }, 'ثبت پیش‌نویس')));
+      modal.set(form);
+    }) }, ico('plus'), 'افزودن بازی');
+    box.append(h('div', { class: 'row' }, h('h3', {}, 'فهرست بازی‌ها'), h('span', { class: 'grow' }), create),
+      h('div', { class: 'row wrap' }, field('جست‌وجو', gameSearch), field('فیلتر وضعیت', gameStatus)), list);
+
+    async function refreshGames() {
+      const [games, stats] = await Promise.all([api('GET', API + '/admin/games'), api('GET', API + '/admin/statistics')]);
+      const kpi = (label, value) => h('div', { class: 'card' }, h('div', { class: 'mut' }, label), h('div', { class: 'stat' }, fa(value)));
+      summary.replaceChildren(kpi('کل بازی‌ها', stats.games), kpi('منتشرشده', stats.published),
+        kpi('فعال', stats.active), kpi('جلسه‌های ثبت‌شده', stats.sessions),
+        kpi('زمان کل (ثانیه)', stats.total_duration_seconds));
+      perGameStats.replaceChildren(stats.per_game.length ? dataTable({ rows: stats.per_game, search: false, cols: [
+        ['بازی', r => r.game_name], ['جلسه‌ها', r => fa(r.sessions)],
+        ['زمان کل (ثانیه)', r => fa(r.duration_seconds)],
+      ] }) : empty('gamepad-2', 'هنوز آماری ثبت نشده است'));
+      function editGame(game) {
+        const fs = {
+          slug: F('شناسه', 'text', { dir: 'ltr', value: game.slug }), name: F('نام', 'text', { value: game.name }),
+          description: F('توضیح کوتاه', 'text', { value: game.description }),
+          instructions: F('راهنما', 'text', { value: game.instructions }),
+          category: F('دسته‌بندی', 'text', { value: game.category }),
+          thumbnail_url: F('نشانی تصویر', 'url', { dir: 'ltr', value: game.thumbnail_url }),
+          version: F('نسخه', 'text', { dir: 'ltr', value: game.version }),
+          display_order: F('ترتیب نمایش', 'number', { min: 0, value: String(game.display_order) }),
+          supported_devices: h('select', { multiple: true, size: 4, 'aria-label': 'دستگاه‌های پشتیبانی‌شده' },
+            ...[['android', 'اندروید'], ['ios', 'iOS'], ['desktop', 'رایانه'], ['tablet', 'تبلت']].map(([value, label]) =>
+              h('option', { value, selected: game.supported_devices.includes(value) }, label))),
+          availability_mode: h('select', {}, h('option', { value: 'selected', selected: game.availability_mode === 'selected' }, 'کاربران انتخاب‌شده'), h('option', { value: 'all', selected: game.availability_mode === 'all' }, 'همه کاربران واجد شرایط')),
+          is_active: inp('checkbox', { checked: game.is_active }),
+        };
+        const modal = openModal('ویرایش بازی: ' + game.name);
+        const form = h('form', { class: 'stack', onsubmit: guard(async e => {
+          e.preventDefault();
+          const data = Object.fromEntries(['slug', 'name', 'description', 'instructions', 'category', 'thumbnail_url', 'version', 'display_order'].map(k => [k, fs[k].i.value]));
+          data.display_order = Number(data.display_order || 100); data.availability_mode = fs.availability_mode.value; data.is_active = fs.is_active.checked;
+          data.supported_devices = [...fs.supported_devices.selectedOptions].map(o => o.value);
+          await api('PATCH', API + '/admin/games/' + game.id, data); toast('اطلاعات بازی ذخیره شد'); modal.close(); await refreshGames();
+        }) }, field('موتور بازی (فهرست تأییدشدهٔ برنامه)', fs.entry_point),
+        h('div', { class: 'grid two' }, fs.slug, fs.name, fs.category, fs.version, fs.thumbnail_url, fs.display_order),
+          fs.description, fs.instructions, field('دستگاه‌های پشتیبانی‌شده (چند انتخاب)', fs.supported_devices), field('نحوه تخصیص دسترسی', fs.availability_mode),
+          h('div', { class: 'sw' }, fs.is_active, h('label', {}, 'بازی فعال باشد')),
+          h('div', { class: 'row end' }, h('button', { class: 'btn', type: 'submit' }, 'ذخیره تغییرات')));
+        modal.set(form);
+      }
+      function accessGame(game) {
+        const picked = new Map(); let upage = 1, utotal = 1;
+        const selectUsers = h('select', { multiple: true, size: 8, 'aria-label': 'انتخاب چند کاربر' });
+        const uq = inp('search'); uq.placeholder = 'جست‌وجوی نام یا ایمیل';
+        const pickInfo = h('p', { class: 'mut', role: 'status' }), pageInfo = h('span', { class: 'mut' });
+        const prevBtn = h('button', { class: 'btn sec sm', type: 'button', onclick: guard(() => loadUserPage(upage - 1)) }, 'قبلی');
+        const nextBtn = h('button', { class: 'btn sec sm', type: 'button', onclick: guard(() => loadUserPage(upage + 1)) }, 'بعدی');
+        selectUsers.addEventListener('change', () => {
+          [...selectUsers.options].forEach(o => o.selected ? picked.set(o.value, o.textContent) : picked.delete(o.value));
+          pickInfo.textContent = `${fa(picked.size)} کاربر انتخاب شده (در همهٔ صفحه‌ها)`;
+        });
+        async function loadUserPage(n) {
+          const params = new URLSearchParams({ q: uq.value.trim(), page: String(n), page_size: '25' });
+          const resp = await api('GET', '/api/admin/users?' + params.toString());
+          upage = resp.page; utotal = Math.max(1, resp.total_pages || 1);
+          selectUsers.replaceChildren(...(resp.items || []).map(u => { const o = h('option', { value: String(u.id) }, `${u.name} — ${u.email} (#${u.id})`); o.selected = picked.has(String(u.id)); return o; }));
+          pageInfo.textContent = `صفحهٔ ${fa(upage)} از ${fa(utotal)}`; prevBtn.disabled = upage <= 1; nextBtn.disabled = upage >= utotal;
+        }
+        let uTimer = null; uq.addEventListener('input', () => { clearTimeout(uTimer); uTimer = setTimeout(() => guard(() => loadUserPage(1))(), 350); });
+        const expiry = inp('datetime-local');
+        const modal = openModal('مدیریت دسترسی: ' + game.name,
+          h('p', { class: 'mut' }, 'در حالت «همه کاربران»، هر کاربری که مجوز مرکز بازی‌ها را داشته باشد بازی را می‌بیند. در حالت اختصاصی، فقط کاربران انتخاب‌شده دسترسی دارند.'));
+        const grantBtn = h('button', { class: 'btn', type: 'button', onclick: guard(async () => {
+          const ids = [...picked.keys()].map(Number);
+          if (!ids.length) { toast('حداقل یک کاربر انتخاب کنید', true); return; }
+          const expires_at = expiry.value ? new Date(expiry.value).toISOString() : null;
+          const result = await api('POST', API + '/admin/games/' + game.id + '/access', { user_ids: ids, expires_at });
+          toast(`${fa(result.granted)} مجوز ثبت شد`); modal.close(); await refreshGames();
+        }) }, 'اعطای دسترسی به کاربران انتخاب‌شده');
+        const allBtn = h('button', { class: 'btn sec', type: 'button', onclick: guard(async () => {
+          await api('PATCH', API + '/admin/games/' + game.id, { availability_mode: 'all' });
+          toast('دسترسی برای همه کاربران واجد شرایط فعال شد'); modal.close(); await refreshGames();
+        }) }, 'دسترسی همه کاربران');
+        const selectedBtn = h('button', { class: 'btn sec', type: 'button', onclick: guard(async () => {
+          await api('PATCH', API + '/admin/games/' + game.id, { availability_mode: 'selected' });
+          toast('حالت دسترسی اختصاصی فعال شد'); await refreshGames();
+        }) }, 'فقط کاربران انتخاب‌شده');
+        const grantsList = h('div', { class: 'stack' });
+        async function refreshGrants() {
+          const grants = await api('GET', API + '/admin/games/' + game.id + '/access');
+          grantsList.replaceChildren(...(grants.length ? grants.map(grant => {
+            const state = !grant.is_active ? 'لغوشده' : grant.is_expired ? 'منقضی' : 'فعال';
+            return h('div', { class: 'row wrap card' },
+              h('div', { class: 'grow' }, h('strong', {}, grant.name || 'کاربر'),
+                h('p', { class: 'mut' }, `${grant.email} · شناسه ${fa(grant.user_id)} · ${state}`),
+                h('p', { class: 'mut' }, grant.expires_at ? `انقضا: ${fmt(grant.expires_at)}` : 'دسترسی دائمی')),
+              grant.is_active ? h('button', { class: 'btn dan sm', type: 'button', onclick: guard(async () => {
+                if (!await confirmBox('لغو دسترسی', `دسترسی ${grant.name} به این بازی لغو شود؟`, 'لغو دسترسی')) return;
+                await api('DELETE', API + '/admin/games/' + game.id + '/access/' + grant.user_id);
+                toast('دسترسی کاربر لغو شد'); await refreshGrants();
+              }) }, 'لغو دسترسی') : null);
+          }) : [empty('users', 'مجوز اختصاصی ثبت نشده است')]),
+          h('p', { class: 'mut' }, grants.length >= 500 ? 'نمایش فهرست به ۵۰۰ مجوز محدود شده است.' : 'فهرست مجوزهای اختصاصی این بازی'));
+        }
+        modal.set(h('div', { class: 'stack' }, field('جست‌وجوی کاربر', uq), field('کاربران (برای چند انتخاب Ctrl یا لمس چندگانه)', selectUsers),
+          h('div', { class: 'row' }, prevBtn, pageInfo, nextBtn), pickInfo, field('انقضای اختیاری (خالی = دائمی)', expiry),
+          h('div', { class: 'row' }, grantBtn), h('div', { class: 'row' }, allBtn, selectedBtn),
+          h('h4', {}, 'مجوزهای فعلی'), grantsList));
+        guard(() => loadUserPage(1))();
+        refreshGrants().catch(e => grantsList.replaceChildren(empty('alert', 'دریافت مجوزها ناموفق بود', e.message)));
+      }
+      function row(game) {
+        const statusLabel = game.publication_status === 'published' ? 'منتشرشده' : game.publication_status === 'archived' ? 'بایگانی' : 'پیش‌نویس';
+        return h('article', { class: 'card stack' },
+          h('div', { class: 'row' }, h('div', { class: 'grow' }, h('h3', {}, game.name), h('p', { class: 'mut' }, `${game.slug} · ${game.category} · نسخه ${game.version}`)),
+            badge(statusLabel, game.publication_status === 'published' ? 'ok' : game.publication_status === 'archived' ? 'warn' : ''),
+            tone(game.is_active, 'فعال', 'غیرفعال')),
+          h('p', {}, game.description || 'بدون توضیح'),
+          h('p', { class: 'mut' }, `دستگاه‌ها: ${game.supported_devices.join('، ')} · دسترسی: ${game.availability_mode === 'all' ? 'همه کاربران واجد شرایط' : 'اختصاصی'}`),
+          h('div', { class: 'row wrap' },
+            h('button', { class: 'btn sec sm', type: 'button', onclick: guard(() => editGame(game)) }, 'ویرایش'),
+            h('button', { class: 'btn sec sm', type: 'button', onclick: guard(async () => { await api('POST', API + '/admin/games/' + game.id + (game.publication_status === 'published' ? '/unpublish' : '/publish')); toast('وضعیت انتشار تغییر کرد'); await refreshGames(); }) }, game.publication_status === 'published' ? 'لغو انتشار' : 'انتشار'),
+            h('button', { class: 'btn sec sm', type: 'button', disabled: game.publication_status !== 'published', onclick: guard(async () => { await api('POST', API + '/admin/games/' + game.id + (game.is_active ? '/disable' : '/activate')); toast('وضعیت فعال‌سازی تغییر کرد'); await refreshGames(); }) }, game.is_active ? 'غیرفعال‌سازی' : 'فعال‌سازی'),
+            h('button', { class: 'btn sec sm', type: 'button', onclick: () => accessGame(game) }, 'مدیریت دسترسی'),
+            h('button', { class: 'btn ghost sm', type: 'button', onclick: guard(async () => { await api('POST', API + '/admin/games/' + game.id + '/archive'); toast('بازی بایگانی شد'); await refreshGames(); }) }, 'بایگانی'),
+            h('button', { class: 'btn dan sm', type: 'button', onclick: guard(async () => { if (!await confirmBox('حذف بازی', `«${game.name}» فقط در صورت نداشتن سابقه حذف می‌شود. ادامه؟`, 'حذف')) return; await api('DELETE', API + '/admin/games/' + game.id); toast('بازی حذف شد'); await refreshGames(); }) }, 'حذف امن')));
+      }
+      renderGameRows = () => {
+        const q = gameSearch.value.trim().toLocaleLowerCase();
+        const status = gameStatus.value;
+        const filtered = games.filter(game => {
+          const matchesQuery = !q || `${game.name} ${game.slug} ${game.category}`.toLocaleLowerCase().includes(q);
+          const matchesStatus = status === 'all' || game.publication_status === status || (status === 'disabled' && !game.is_active);
+          return matchesQuery && matchesStatus;
+        });
+        list.replaceChildren(...(filtered.length ? filtered.map(row) : [empty('gamepad-2', 'بازی‌ای پیدا نشد', 'عبارت جست‌وجو یا فیلتر وضعیت را تغییر دهید.')]));
+      };
+      renderGameRows();
+    }
+    await refreshGames();
+  },
   async settings(box) {
     await load(box, () => api('GET', '/api/admin/settings'), s => { const open = inp('checkbox', { id: 'reg' }), name = F('نام پلتفرم', 'text', { value: s.platform_name || '' }); open.checked = s.registration_open !== false;
       const general = h('form', { class: 'card', onsubmit: guard(async e => { e.preventDefault(); await api('PUT', '/api/admin/settings/registration_open', { value: open.checked }); await api('PUT', '/api/admin/settings/platform_name', { value: name.i.value }); toast('ذخیره شد'); }) },

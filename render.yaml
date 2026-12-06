@@ -19,6 +19,12 @@ services:
         sync: false
       - key: OWNER_PASSWORD
         sync: false
+      - key: DATABASE_URL
+        sync: false          # PostgreSQL پایدار؛ برای داده‌های فروشگاه و دفترکل ضروری است
+      - key: MARKETPLACE_PAYOUT_ENCRYPTION_KEY
+        sync: false          # Fernet key؛ برای ذخیره اطلاعات تسویه لازم است
+      - key: MARKETPLACE_MAX_IMAGE_MB
+        value: "5"
       # SMART SCREEN: وب هرگز مدل بارگذاری نمی‌کند. worker جاسازی‌شده فقط import و lexical_only را اجرا می‌کند.
       # اتصال دوطرفهٔ سایت ↔ ربات (جلوگیری از خوابیدن). BOT_LINK_SECRET را در هر دو طرف یکسان بگذارید (حداقل ۲۴ کاراکتر).
       - key: BOT_LINK_SECRET

@@ -297,3 +297,99 @@ def test_exam_can_be_unpublished_when_no_attempt_is_in_progress(app, new_client)
     result = owner.post(f'/api/question-bank/exams/{eid}/unpublish')
     assert result.status_code == 200 and result.json()['status'] == 'draft'
     assert all(x['id'] != eid for x in owner.get('/api/question-bank/exams').json()) is False  # owner retains draft
+
+
+# ---------- ورود گروهی: قالب ساده، عنوان‌ها، خطاهای فارسی ----------
+
+def _seed_structure(c):
+    sid = c.post('/api/question-bank/subjects', json={'title': 'زیست‌شناسی'}).json()['id']
+    cid = c.post('/api/question-bank/categories', json={'subject_id': sid, 'title': 'سلول'}).json()['id']
+    did = c.post('/api/question-bank/difficulties', json={'title': 'آسان'}).json()['id']
+    return sid, cid, did
+
+
+def test_import_simple_format_with_titles_and_one_based_answers(app, new_client):
+    c = _owner_client(new_client)
+    sid, cid, did = _seed_structure(c)
+    rows = [
+        {'subject': 'زیست‌شناسی', 'category': 'سلول', 'difficulty': 'آسان', 'question': 'واحد حیات؟',
+         'options': ['بافت', 'سلول', 'اندام'], 'correct': 2},
+        {'subject': 'زیست‌شناسی', 'text': 'اندامک‌ها؟', 'options': ['راکیزه', 'هسته', 'اتانول'], 'correct': [1, 2]},
+        {'subject_id': str(sid), 'type': 'true_false', 'text': 'DNA فقط در هسته است.', 'correct': 'نادرست'},
+        {'subject': 'زیست‌شناسی', 'question_type': 'essay', 'text': 'میتوز را شرح دهید.'},
+    ]
+    r = c.post('/api/question-bank/imports/preview', json={'format': 'json', 'rows': rows})
+    assert r.status_code == 200, r.text
+    body = r.json()
+    assert body['can_commit'] is True and body['valid_count'] == 4, body
+    out = c.post(f"/api/question-bank/imports/{body['batch_id']}/commit")
+    assert out.status_code == 200 and out.json()['created'] == 4
+    qs = {q['text']: q for q in c.get(f'/api/question-bank/questions?subject_id={sid}').json()}
+    first = c.get(f"/api/question-bank/questions/{qs['واحد حیات؟']['id']}").json()
+    assert first['answer_key'] == {'correct': [1]} and first['category_id'] == cid and first['difficulty_id'] == did
+    assert c.get(f"/api/question-bank/questions/{qs['اندامک‌ها؟']['id']}").json()['question_type'] == 'multiple_choice'
+    tf = c.get(f"/api/question-bank/questions/{qs['DNA فقط در هسته است.']['id']}").json()
+    assert tf['answer_key'] == {'value': False}
+
+
+def test_import_wrapped_json_object_and_legacy_format(app, new_client):
+    c = _owner_client(new_client)
+    sid, _, _ = _seed_structure(c)
+    legacy = {'subject_id': sid, 'question_type': 'single_choice', 'text': 'قدیمی',
+              'options': [{'body': 'الف'}, {'body': 'ب'}], 'answer_key': {'correct': [1]}}
+    r = c.post('/api/question-bank/imports/preview', json={'format': 'json', 'rows': {'questions': [legacy]}})
+    assert r.status_code == 200 and r.json()['can_commit'] is True, r.text
+
+
+def test_import_errors_are_specific_persian_messages(app, new_client):
+    c = _owner_client(new_client)
+    sid, _, _ = _seed_structure(c)
+    rows = [
+        'متن ساده به‌جای شیء',
+        {'subject': 'درس ناموجود', 'text': 'x', 'question_type': 'essay'},
+        {'subject_id': sid, 'text': 'گزینه خارج از محدوده', 'options': ['a', 'b'], 'correct': 5},
+        {'subject_id': sid, 'text': 'صفر هم نامعتبر است', 'options': ['a', 'b'], 'correct': 0},
+        {'subject_id': sid, 'question_type': 'true_false', 'text': 'tf عددی', 'answer_key': {'value': 1}},
+        {'subject_id': sid, 'text': 'نوع نامشخص'},
+        {'subject_id': 'abc', 'text': 'شناسه نامعتبر', 'question_type': 'essay'},
+    ]
+    r = c.post('/api/question-bank/imports/preview', json={'format': 'json', 'rows': rows})
+    assert r.status_code == 200
+    body = r.json()
+    assert body['valid_count'] == 0 and body['can_commit'] is False
+    errors = [x['error'] for x in body['rows']]
+    assert len(errors) == 7 and all(e and not e.isascii() for e in errors), errors  # همه فارسی، نه خطای خام پایتون
+
+
+def test_import_csv_semicolon_columns_and_guide(app, new_client):
+    c = _owner_client(new_client)
+    sid, _, _ = _seed_structure(c)
+    csv_text = ('\ufeffsubject;question_type;text;option_1;option_2;option_3;correct\r\n'
+                'زیست‌شناسی;single_choice;سؤال CSV;الف;ب;ج;3\r\n')
+    r = c.post('/api/question-bank/imports/file', files={'file': ('q.csv', csv_text.encode('utf-8'), 'text/csv')})
+    assert r.status_code == 200 and r.json()['can_commit'] is True, r.text
+    guide = c.get('/api/question-bank/imports/guide')
+    assert guide.status_code == 200
+    g = guide.json()
+    assert g['example'][0]['subject'] == 'زیست‌شناسی' and g['subjects'][0]['id'] == sid
+
+
+def test_import_bad_json_file_reports_position(app, new_client):
+    c = _owner_client(new_client)
+    r = c.post('/api/question-bank/imports/file', files={'file': ('q.json', b'[{"a": 1,}]', 'application/json')})
+    assert r.status_code == 422 and 'خط' in r.json()['detail']
+
+
+def test_true_false_rejects_numeric_values(app, new_client):
+    c = _owner_client(new_client)
+    sid, _, _ = _seed_structure(c)
+    r = c.post('/api/question-bank/questions', json={'subject_id': sid, 'question_type': 'true_false', 'text': 'عددی؟', 'answer_key': {'value': 1}})
+    assert r.status_code == 422
+
+
+def test_exam_create_returns_title_for_access_dialog(app, new_client):
+    c = _owner_client(new_client)
+    sid, _, _ = _seed_structure(c)
+    qid = c.post('/api/question-bank/questions', json={'subject_id': sid, 'question_type': 'essay', 'text': 'تشریحی', 'answer_key': {}}).json()['id']
+    r = c.post('/api/question-bank/exams', json={'title': 'عنوان آزمون', 'question_ids': [qid], 'visibility': 'private'})
+    assert r.status_code == 200 and r.json()['title'] == 'عنوان آزمون'

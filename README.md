@@ -152,3 +152,14 @@ SMART_SCREEN_RUN_REAL_MODEL=1 pytest -s tests/test_smart_screen_real_model.py   
 ## مدیریت کاربران و دسترسی اختصاصی
 
 راهنمای راه‌اندازی، APIها، مدل دسترسی، Migration و نکات عملیاتی در [`docs/USER_MANAGEMENT.md`](docs/USER_MANAGEMENT.md) قرار دارد.
+
+## ماژول «مرکز بازی‌ها»
+
+ماژول مستقل `games` از مسیر `/m/games` و API با پیشوند `/api/m/games` در برنامه ثبت شده است. این ماژول از نشست، RBAC، CSRF، ماژول‌اکسس و پایگاه دادهٔ خود پلتفرم استفاده می‌کند. مالک از پنل مدیریت می‌تواند بازی‌های داخلی را ثبت/ویرایش، منتشر یا از انتشار خارج، فعال/غیرفعال و بایگانی کند؛ دسترسی را برای همهٔ کاربران واجد شرایط یا کاربران منتخب (با انقضای اختیاری) تنظیم و مجوز کاربران را لغو کند.
+
+- مدل‌ها در `app/modules/impl/games/models.py` و migration در `migrations/versions/0014_games.py` (پس از head موجود `0013`).
+- رابط کاربر در `app/static/games/` و رابط مدیریت در بخش «مرکز بازی‌ها» در `app/static/admin.js` قرار دارد.
+- بازی نخست «آزمون سرعت واکنش» است. چالش و امتیاز آن با ساعت سرور محاسبه می‌شود و runtime در iframe با sandbox و CSP محدود اجرا می‌شود.
+- بازی اولیه به‌صورت draft و غیرفعال seed می‌شود؛ مالک باید آن را منتشر و فعال کند.
+- در این checkpoint فقط entry point داخلی `reaction` فعال است. آپلود/اجرای بسته‌های HTML، اجرای فایل Python، و بازی‌های Snake/Memory/Tic-Tac-Toe/Minesweeper/Sudoku هنوز پشتیبانی نمی‌شوند.
+- پیش از استقرار، گزارش `docs/GAMES_MODULE.md` و `docs/GAMES_IMPLEMENTATION_REPORT.md` را ببینید. به‌ویژه زنجیرهٔ قدیمی Alembic از دیتابیس کاملاً خالی در `0013_marketplace` خطا دارد؛ migration جدید `0014` از head `0013` در SQLite تست شده، اما PostgreSQL در این محیط در دسترس نبوده است.

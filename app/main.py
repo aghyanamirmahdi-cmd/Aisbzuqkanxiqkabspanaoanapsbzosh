@@ -1,10 +1,11 @@
+import asyncio
 import logging
 import os
 from contextlib import asynccontextmanager
 from pathlib import Path
 
 from fastapi import Depends, FastAPI, Request
-from fastapi.responses import FileResponse, JSONResponse
+from fastapi.responses import FileResponse, JSONResponse, RedirectResponse
 from fastapi.staticfiles import StaticFiles
 from sqlalchemy import inspect, select, text
 from starlette.middleware.sessions import SessionMiddleware
@@ -25,6 +26,9 @@ from app.modules.impl import anki, mindtrack
 from app.modules.impl.smart_screen.router import router as smart_screen_router
 from app.modules.impl.study_space.router import router as study_space_router
 from app.modules.impl.question_bank.router import router as question_bank_router
+from app.modules.impl.marketplace.router import router as marketplace_router
+from app.modules.impl.games.router import router as games_router
+from app.modules.impl.games.service import seed_game_catalog
 from app.modules.registry import seed_builtin
 from app.modules.router import admin_router as modules_admin_router, router as modules_router
 from app.notifications.router import router as notif_router
@@ -48,6 +52,7 @@ def bootstrap(s) -> None:
     db = dbm.SessionLocal()
     try:
         seed_builtin(db)
+        seed_game_catalog(db)
         if s.owner_email and s.owner_password and not db.scalar(select(User.id).where(User.role == OWNER)):
             if len(s.owner_password) < 12:
                 raise RuntimeError("OWNER_PASSWORD must be >= 12 chars")
@@ -110,7 +115,23 @@ async def lifespan(app: FastAPI):
         from app.modules.impl.smart_screen.worker import start_embedded
         emb = start_embedded()
     link = botlink_service.start_background()
+
+    async def games_sweeper():
+        # هر ۳۰ دقیقه Sessionهای رهاشدهٔ بازی‌ها بسته می‌شوند (علاوه بر پاک‌سازی هنگام شروع Session)
+        from app.modules.impl.games.service import sweep_stale_sessions
+        await asyncio.sleep(60)
+        while True:
+            try:
+                n = await asyncio.to_thread(sweep_stale_sessions)
+                if n:
+                    log.info("games: %s stale sessions expired", n)
+            except Exception:  # noqa: BLE001
+                log.exception("games sweeper error")
+            await asyncio.sleep(1800)
+
+    sweeper = asyncio.create_task(games_sweeper())
     yield
+    sweeper.cancel()
     if emb:
         emb[1].set()
     if link:
@@ -156,7 +177,7 @@ def create_app() -> FastAPI:
 
     for r in (auth_router, users_router, modules_router, modules_admin_router, subs_router, files_router,
               notif_router, admin_router, user_management_router, mindtrack.router, anki.router, smart_screen_router, study_space_router, question_bank_router,
-              botlink_router, botlink_admin_router):
+              botlink_router, botlink_admin_router, marketplace_router, games_router):
         app.include_router(r)
 
     app.mount("/static", StaticFiles(directory=STATIC), name="static")
@@ -183,6 +204,14 @@ def create_app() -> FastAPI:
     @app.get("/", include_in_schema=False)
     def index():
         return FileResponse(STATIC / "index.html")
+
+    @app.get("/m/marketplace", include_in_schema=False)
+    def marketplace_page():
+        return RedirectResponse(url="/#m:marketplace", status_code=307)
+
+    @app.get("/m/games", include_in_schema=False)
+    def games_page():
+        return RedirectResponse(url="/#m:games", status_code=307)
 
     @app.get("/admin", include_in_schema=False)
     def admin_page(request: Request):
