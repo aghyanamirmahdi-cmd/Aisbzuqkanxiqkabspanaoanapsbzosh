@@ -94,3 +94,7 @@ dialog.modal{border:1px solid var(--bd);border-radius:var(--r2);padding:0;backgr
 .ak-drop{border:2px dashed var(--bd);border-radius:var(--r2);padding:22px;text-align:center;display:grid;gap:6px;justify-items:center;cursor:pointer}.ak-drop:hover,.ak-drop.on{border-color:var(--pri);background:var(--pri-s)}
 .ak-tags{direction:ltr;text-align:start}
 .ak-clip{max-width:34ch;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.pwa-install{position:fixed;inset-inline:12px;bottom:calc(76px + env(safe-area-inset-bottom));z-index:40;display:flex;align-items:center;gap:10px;background:var(--sf);color:var(--tx);border:1px solid var(--bd);border-radius:var(--r1,12px);box-shadow:var(--sh);padding:10px 12px;max-width:440px;margin-inline:auto}
+.pwa-install span{flex:1}
+@media (min-width:900px){.pwa-install{inset-inline:auto 20px;bottom:20px;margin:0}}
+.code-big{font-size:1.4em;letter-spacing:.15em}

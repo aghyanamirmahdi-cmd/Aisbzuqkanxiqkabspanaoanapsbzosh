@@ -126,7 +126,7 @@ VIEWS.files = main => {
         h('div', { class: 'row' }, h('button', { class: 'btn ghost sm', type: 'button', onclick: guard(async () => { if (await confirmBox('قطع اتصال', 'اتصال تلگرام قطع شود؟ فایل‌های ذخیره‌شده می‌مانند.', 'قطع')) { await api('DELETE', '/api/bot-link/account'); await drawTg(); } }) }, 'قطع اتصال')));
     } else {
       tgBox.replaceChildren(h('h3', {}, 'اتصال تلگرام'), h('p', { class: 'mut' }, `برای ذخیرهٔ فایل‌ها از تلگرام: کد بگیرید و در چت با ${bot} بفرستید: /link کد`),
-        h('div', { class: 'row' }, h('button', { class: 'btn sec', type: 'button', onclick: guard(async () => { const r = await api('POST', '/api/bot-link/account/code'); const c = h('code', { dir: 'ltr', style: 'font-size:1.4em;letter-spacing:.15em' }, r.code); tgBox.append(h('p', {}, 'کد شما (', String(r.expires_minutes), ' دقیقه اعتبار): ', c), h('p', { class: 'mut' }, `در تلگرام بفرستید: /link ${r.code}`)); }) }, 'دریافت کد اتصال')));
+        h('div', { class: 'row' }, h('button', { class: 'btn sec', type: 'button', onclick: guard(async () => { const r = await api('POST', '/api/bot-link/account/code'); const c = h('code', { dir: 'ltr', class: 'code-big' }, r.code); tgBox.append(h('p', {}, 'کد شما (', String(r.expires_minutes), ' دقیقه اعتبار): ', c), h('p', { class: 'mut' }, `در تلگرام بفرستید: /link ${r.code}`)); }) }, 'دریافت کد اتصال')));
     }
   }).catch(() => { tgBox.lastChild.textContent = 'وضعیت اتصال در دسترس نیست'; });
   drawTg();

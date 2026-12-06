@@ -161,6 +161,25 @@ def create_app() -> FastAPI:
 
     app.mount("/static", StaticFiles(directory=STATIC), name="static")
 
+    @app.get("/manifest.webmanifest", include_in_schema=False)
+    def manifest():
+        return JSONResponse({
+            "name": "پلتفرم من", "short_name": "پلتفرم", "lang": "fa", "dir": "rtl", "id": "/", "start_url": "/",
+            "scope": "/", "display": "standalone", "orientation": "portrait-primary",
+            "background_color": "#f3f5f4", "theme_color": "#0b6e6a",
+            "icons": [
+                {"src": "/static/pwa/icon-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any"},
+                {"src": "/static/pwa/icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any"},
+                {"src": "/static/pwa/icon-maskable-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable"}],
+            "shortcuts": [{"name": "فایل‌ها", "url": "/#files", "icons": [{"src": "/static/pwa/icon-192.png", "sizes": "192x192"}]}],
+        }, media_type="application/manifest+json", headers={"Cache-Control": "no-cache"})
+
+    @app.get("/sw.js", include_in_schema=False)
+    def service_worker():
+        # باید از ریشه سرو شود تا scope کل سایت باشد؛ no-cache تا به‌روزرسانی فوری دیده شود
+        return FileResponse(STATIC / "pwa" / "sw.js", media_type="application/javascript",
+                            headers={"Service-Worker-Allowed": "/", "Cache-Control": "no-cache"})
+
     @app.get("/", include_in_schema=False)
     def index():
         return FileResponse(STATIC / "index.html")
