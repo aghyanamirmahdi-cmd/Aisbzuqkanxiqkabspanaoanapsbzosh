@@ -10,3 +10,4 @@ from app.notifications import models as _notif  # noqa
 from app.modules.impl.smart_screen import models as _smart_screen  # noqa
 from app.modules.impl.study_space import models as _study_space  # noqa
 from app.modules.impl.question_bank import models as _question_bank  # noqa
+from app.botlink import models as _botlink  # noqa

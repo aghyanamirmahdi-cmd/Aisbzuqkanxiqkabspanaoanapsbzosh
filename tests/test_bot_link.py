@@ -137,3 +137,111 @@ def test_real_bot_module_against_real_sockets(monkeypatch, secret):
         assert bot_link._sign(SECRET, ts, "POST", "/api/bot-link/heartbeat") == service.sign(SECRET, ts, "POST", "/api/bot-link/heartbeat")
     finally:
         srv.shutdown()
+
+
+# ───────────── اتصال حساب و تبدیل فایل تلگرام → فایل سایت ─────────────
+import hashlib as _hl
+
+
+def _post(c, path, body):
+    return c.post(path, csrf=False, json=body, headers=_hdr("POST", path))
+
+
+class FakeTG:
+    """جایگزین TelegramStorage: بدون شبکه."""
+    deleted = []
+    data = b"hello telegram"
+
+    def __init__(self, *a, **k): pass
+    def forward(self, chat_id, message_id):
+        return {"kind": "document", "file_id": "FWD_FILE_ID", "file_unique_id": "UNIQ1", "message_id": 555,
+                "chat_id": "-100123", "file_size": len(self.data), "file_name": "note.pdf", "mime_type": "application/pdf"}
+    def digest(self, file_id): return _hl.sha256(self.data).hexdigest(), len(self.data)
+    def delete(self, mid): FakeTG.deleted.append(mid)
+
+
+@pytest.fixture()
+def fake_tg(monkeypatch):
+    import app.files.telegram as tgm
+    FakeTG.deleted = []
+    monkeypatch.setattr(tgm, "TelegramStorage", FakeTG)
+    return FakeTG
+
+
+def _link(user_a, new_client, tg_id=4242):
+    code = user_a.post("/api/bot-link/account/code").json()["code"]
+    r = _post(new_client(), "/api/bot-link/link", {"code": code, "telegram_user_id": tg_id, "username": "ali"})
+    assert r.status_code == 200, r.text
+    return code
+
+
+def test_link_code_flow(user_a, new_client, secret):
+    assert user_a.get("/api/bot-link/account").json()["linked"] is False
+    code = _link(user_a, new_client)
+    assert user_a.get("/api/bot-link/account").json() == {"linked": True, "username": "ali", "bot_username": ""}
+    # کد یک‌بارمصرف است
+    assert _post(new_client(), "/api/bot-link/link", {"code": code, "telegram_user_id": 1}).status_code == 400
+    assert user_a.delete("/api/bot-link/account").status_code == 204
+    assert user_a.get("/api/bot-link/account").json()["linked"] is False
+
+
+def test_telegram_account_cannot_link_two_users(user_a, user_b, new_client, secret):
+    _link(user_a, new_client, 777)
+    code = user_b.post("/api/bot-link/account/code").json()["code"]
+    assert _post(new_client(), "/api/bot-link/link", {"code": code, "telegram_user_id": 777}).status_code == 409
+
+
+def test_ingest_requires_link_and_signature(new_client, user_a, secret, fake_tg):
+    body = {"telegram_user_id": 9, "chat_id": 9, "message_id": 1, "file_unique_id": "U", "file_size": 10}
+    assert _post(new_client(), "/api/bot-link/ingest", body).status_code == 404
+    assert new_client().post("/api/bot-link/ingest", csrf=False, json=body).status_code == 401
+
+
+def test_ingest_creates_site_file_with_file_id_and_download_works(user_a, new_client, secret, fake_tg, monkeypatch):
+    _link(user_a, new_client)
+    body = {"telegram_user_id": 4242, "chat_id": 4242, "message_id": 10, "file_unique_id": "UNIQ1",
+            "kind": "document", "file_name": "note.pdf", "file_size": 14}
+    r = _post(new_client(), "/api/bot-link/ingest", body)
+    assert r.status_code == 201, r.text
+    j = r.json()
+    assert j["name"] == "note.pdf" and j["in_telegram"] and not j["duplicate"]
+    # در لیست فایل‌های سایت دیده می‌شود
+    lst = user_a.get("/api/files").json()["files"]
+    assert [f["name"] for f in lst] == ["note.pdf"] and lst[0]["category"] == "telegram"
+    # فایل‌آیدی و هش ذخیره شده
+    from app.core import db as dbm
+    from app.files.models import FileRecord
+    db = dbm.SessionLocal()
+    try:
+        rec = db.get(FileRecord, j["id"])
+        assert rec.storage_backend == "telegram" and rec.telegram_file_id == "FWD_FILE_ID"
+        assert rec.sha256 == _hl.sha256(FakeTG.data).hexdigest() and rec.telegram_message_id == 555
+    finally:
+        db.close()
+    # ارسال دوباره‌ی همان فایل تکراری ثبت نمی‌شود
+    r2 = _post(new_client(), "/api/bot-link/ingest", body)
+    assert r2.status_code == 201 and r2.json()["duplicate"] and r2.json()["id"] == j["id"]
+    assert len(user_a.get("/api/files").json()["files"]) == 1
+    # file-ref و list برای /get و /files
+    ref = _post(new_client(), "/api/bot-link/file-ref", {"telegram_user_id": 4242, "id": j["id"]})
+    assert ref.json() == {"file_id": "FWD_FILE_ID", "name": "note.pdf"}
+    assert _post(new_client(), "/api/bot-link/files", {"telegram_user_id": 4242}).json()["files"][0]["id"] == j["id"]
+
+
+def test_ingest_limits_and_isolation(user_a, user_b, new_client, secret, fake_tg, monkeypatch):
+    _link(user_a, new_client, 1001)
+    big = {"telegram_user_id": 1001, "chat_id": 1, "message_id": 1, "file_unique_id": "B", "file_size": 50 * 1024 * 1024}
+    assert _post(new_client(), "/api/bot-link/ingest", big).status_code == 413
+    # فایل کاربر A برای تلگرام B قابل دریافت نیست
+    ok = {"telegram_user_id": 1001, "chat_id": 1, "message_id": 1, "file_unique_id": "UNIQ1", "file_size": 14}
+    fid = _post(new_client(), "/api/bot-link/ingest", ok).json()["id"]
+    _link(user_b, new_client, 2002)
+    assert _post(new_client(), "/api/bot-link/file-ref", {"telegram_user_id": 2002, "id": fid}).status_code == 404
+
+
+def test_ingest_cleans_forwarded_copy_when_real_size_too_big(user_a, new_client, secret, fake_tg, monkeypatch):
+    _link(user_a, new_client)
+    monkeypatch.setattr(FakeTG, "data", b"x" * (21 * 1024 * 1024))
+    r = _post(new_client(), "/api/bot-link/ingest", {"telegram_user_id": 4242, "chat_id": 1, "message_id": 1,
+                                                   "file_unique_id": "Z", "file_size": 0})
+    assert r.status_code == 413 and FakeTG.deleted == [555]

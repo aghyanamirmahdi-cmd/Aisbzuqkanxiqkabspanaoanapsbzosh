@@ -51,3 +51,21 @@ services:
   #     name: models
   #     mountPath: /models
   #     sizeGB: 2
+  # ── ربات تلگرام (جواب‌دهی + تبدیل فایل‌های تلگرام به فایل‌های سایت) ──
+  # برای فعال‌سازی خطوط زیر را از حالت کامنت خارج کنید. مقدار BOT_PUBLIC_URL سرویس وب را آدرس همین سرویس بگذارید.
+  # - type: web
+  #   name: platform-bot
+  #   runtime: docker
+  #   plan: free
+  #   dockerfilePath: ./bot/Dockerfile
+  #   dockerContext: ./bot
+  #   healthCheckPath: /health
+  #   envVars:
+  #     - key: TELEGRAM_BOT_TOKEN
+  #       sync: false
+  #     - key: SITE_URL
+  #       sync: false          # مثل https://platform.onrender.com
+  #     - key: BOT_LINK_SECRET
+  #       sync: false          # همان مقدار سرویس وب
+  #     - key: BOT_NAME
+  #       value: platform-bot

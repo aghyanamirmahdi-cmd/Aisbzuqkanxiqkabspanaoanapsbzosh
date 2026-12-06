@@ -6,7 +6,8 @@ from app.users.models import ADMIN, OWNER, ROLE_RANK, User
 
 
 # مسیرهای ربات با نشست/کوکی کار نمی‌کنند و خودشان امضای HMAC را بررسی می‌کنند؛ CSRF برایشان بی‌معنی است.
-CSRF_EXEMPT_PATHS = frozenset({"/api/bot-link/heartbeat"})
+CSRF_EXEMPT_PATHS = frozenset({"/api/bot-link/heartbeat", "/api/bot-link/link", "/api/bot-link/ingest",
+                               "/api/bot-link/files", "/api/bot-link/file-ref"})
 
 
 async def csrf_protect(request: Request):

@@ -16,6 +16,22 @@ from app.core.config import get_settings
 log = logging.getLogger(__name__)
 
 
+MEDIA_KINDS = ("document", "video", "audio", "voice", "animation", "video_note", "photo")
+
+
+def extract_media(message):
+    """(kind, media_dict) اولین فایل داخل پیام تلگرام؛ برای عکس بزرگ‌ترین اندازه."""
+    if not isinstance(message, dict):
+        return None, None
+    for kind in MEDIA_KINDS:
+        v = message.get(kind)
+        if kind == "photo" and isinstance(v, list) and v:
+            v = max((p for p in v if isinstance(p, dict)), key=lambda p: p.get("file_size") or 0, default=None)
+        if isinstance(v, dict) and v.get("file_id"):
+            return kind, v
+    return None, None
+
+
 class TelegramStorageError(RuntimeError):
     pass
 
@@ -117,6 +133,29 @@ class TelegramStorage:
             "message_id": result.get("message_id"), "chat_id": str((result.get("chat") or {}).get("id", self.chat_id)),
             "file_size": int(doc.get("file_size", len(data))), "sha256": digest,
         }
+
+    def forward(self, from_chat_id, message_id):
+        """پیام کاربر را به گروه ذخیره‌سازی فوروارد می‌کند و file_id نسخهٔ پایدار را برمی‌گرداند."""
+        result = self._request("forwardMessage", data={"chat_id": self.chat_id, "from_chat_id": from_chat_id,
+                                                       "message_id": message_id})
+        kind, media = extract_media(result)
+        if not media:
+            raise TelegramStorageError("Forwarded Telegram message did not contain a file")
+        return {"kind": kind, "file_id": str(media["file_id"]), "file_unique_id": media.get("file_unique_id"),
+                "message_id": result.get("message_id"), "chat_id": str((result.get("chat") or {}).get("id", self.chat_id)),
+                "file_size": int(media.get("file_size") or 0), "file_name": media.get("file_name"),
+                "mime_type": media.get("mime_type")}
+
+    def digest(self, file_id: str):
+        """فایل را یک‌بار دانلود می‌کند و (sha256, اندازهٔ واقعی) را برمی‌گرداند؛ چیزی نگه نمی‌دارد."""
+        h, size = hashlib.sha256(), 0
+        with self.retrieve_spooled(file_id) as spool:
+            while True:
+                chunk = spool.read(64 * 1024)
+                if not chunk:
+                    break
+                h.update(chunk); size += len(chunk)
+        return h.hexdigest(), size
 
     def _file_path(self, file_id: str):
         result = self._request("getFile", data={"file_id": file_id})

@@ -118,9 +118,21 @@ VIEWS.files = main => {
           h('button', { class: 'btn ghost sm icon', type: 'button', 'aria-label': 'حذف ' + f.name, onclick: guard(async () => { if (await confirmBox('حذف فایل', `فایل «${f.name}» حذف شود؟`, 'حذف')) { await api('DELETE', '/api/files/' + f.id); await refresh(); } }) }, ico('trash')))))))))
         : empty('file', 'فایلی بارگذاری نشده', 'فایل‌های خود را از بخش بالا اضافه کنید.')); };
   const refresh = () => load(body, () => api('GET', '/api/files'), draw);
+  const tgBox = h('div', { class: 'card stack' }, h('h3', {}, 'اتصال تلگرام'), h('div', { class: 'mut' }, 'در حال بررسی…'));
+  const drawTg = () => api('GET', '/api/bot-link/account').then(a => {
+    const bot = a.bot_username ? '@' + a.bot_username : 'ربات';
+    if (a.linked) {
+      tgBox.replaceChildren(h('h3', {}, 'اتصال تلگرام'), h('p', { class: 'mut' }, `وصل است${a.username ? ' (@' + a.username + ')' : ''}. هر فایلی که برای ${bot} بفرستید در همین لیست ذخیره می‌شود. دستور /files و /get شماره هم در ربات کار می‌کند.`),
+        h('div', { class: 'row' }, h('button', { class: 'btn ghost sm', type: 'button', onclick: guard(async () => { if (await confirmBox('قطع اتصال', 'اتصال تلگرام قطع شود؟ فایل‌های ذخیره‌شده می‌مانند.', 'قطع')) { await api('DELETE', '/api/bot-link/account'); await drawTg(); } }) }, 'قطع اتصال')));
+    } else {
+      tgBox.replaceChildren(h('h3', {}, 'اتصال تلگرام'), h('p', { class: 'mut' }, `برای ذخیرهٔ فایل‌ها از تلگرام: کد بگیرید و در چت با ${bot} بفرستید: /link کد`),
+        h('div', { class: 'row' }, h('button', { class: 'btn sec', type: 'button', onclick: guard(async () => { const r = await api('POST', '/api/bot-link/account/code'); const c = h('code', { dir: 'ltr', style: 'font-size:1.4em;letter-spacing:.15em' }, r.code); tgBox.append(h('p', {}, 'کد شما (', String(r.expires_minutes), ' دقیقه اعتبار): ', c), h('p', { class: 'mut' }, `در تلگرام بفرستید: /link ${r.code}`)); }) }, 'دریافت کد اتصال')));
+    }
+  }).catch(() => { tgBox.lastChild.textContent = 'وضعیت اتصال در دسترس نیست'; });
+  drawTg();
   main.append(head('فایل‌ها'), h('form', { class: 'card', novalidate: true, onsubmit: guard(async e => { e.preventDefault(); if (!ff.setError(file.files[0] ? '' : 'ابتدا یک فایل انتخاب کنید')) return;
     const fd = new FormData(); fd.append('file', file.files[0]); fd.append('category', cat.value || 'general'); await api('POST', '/api/files', fd, true); file.value = ''; toast('بارگذاری شد'); await refresh(); }) },
-    h('div', { class: 'grid two' }, ff, fc), h('button', { class: 'btn', type: 'submit' }, ico('plus'), 'بارگذاری')), body); refresh();
+    h('div', { class: 'grid two' }, ff, fc), h('button', { class: 'btn', type: 'submit' }, ico('plus'), 'بارگذاری')), tgBox, body); refresh();
 };
 
 VIEWS.notifs = main => {
