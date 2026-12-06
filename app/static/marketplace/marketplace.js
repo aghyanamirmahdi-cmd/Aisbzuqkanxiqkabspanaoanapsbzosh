@@ -1,4 +1,4 @@
-import { h, api, toast, guard, field, empty, badge, fmt } from '/static/common.js?v=20261206-2';
+import { h, api, toast, guard, field, empty, badge, fmt } from '/static/common.js?v=20261206-4';
 
 const API='/api/m/marketplace';
 const money=(n,c='IRR')=>{try{const d=new Intl.NumberFormat('en',{style:'currency',currency:c}).resolvedOptions().maximumFractionDigits;return new Intl.NumberFormat('fa-IR',{style:'currency',currency:c,maximumFractionDigits:d}).format((Number(n)||0)/(10**d));}catch(_){return new Intl.NumberFormat('fa-IR').format(Number(n)||0)+' '+c+' (واحد خرد)';}};

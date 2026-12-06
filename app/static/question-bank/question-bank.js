@@ -1,4 +1,4 @@
-import { h, api, toast, guard, badge, field, empty, errorState, confirmBox, openModal } from '/static/common.js?v=20261206-2';
+import { h, api, toast, guard, badge, field, empty, errorState, confirmBox, openModal } from '/static/common.js?v=20261206-4';
 
 export function mount(root, { user }) {
   const state = { caps: new Set(), subjects: [], selected: null, categories: [], questions: [], tab: 'questions' };

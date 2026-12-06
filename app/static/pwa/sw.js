@@ -1,6 +1,6 @@
 /* Service Worker پلتفرم — فقط پوستهٔ برنامه (HTML/CSS/JS/آیکن) کش می‌شود.
    هیچ درخواست /api، /admin یا غیر-GET و هیچ داده‌ٔ کاربر هرگز کش نمی‌شود. */
-const VERSION = 'v1';
+const VERSION = 'v2';
 const CACHE = 'platform-shell-' + VERSION;
 const SHELL = ['/', '/static/style.css', '/static/common.js', '/static/pwa/offline.html', '/static/pwa/offline.js',
   '/static/pwa/icon-192.png', '/static/pwa/icon-512.png'];

@@ -20,12 +20,13 @@ const P = { // مسیرهای آیکن ۲۴×۲۴ (خطی)
   alert: 'M12 3l10 18H2z M12 10v5 M12 18h.01', refresh: 'M20 11a8 8 0 10-2 6 M20 4v7h-7', grid: 'M4 4h7v7H4z M13 4h7v7h-7z M4 13h7v7H4z M13 13h7v7h-7z',
   users: 'M9 11a4 4 0 100-8 4 4 0 000 8z M2 21v-1a6 6 0 0112 0v1 M17 4a4 4 0 010 7 M22 21v-1a6 6 0 00-4-5.6', box: 'M12 3l9 5v8l-9 5-9-5V8z M3 8l9 5 9-5 M12 13v8',
   tag: 'M3 12V3h9l9 9-9 9z M7.5 7.5h.01', card: 'M3 6h18v12H3z M3 10h18', send: 'M21 3L3 11l7 3 3 7z M10 14l11-11', list: 'M5 6h14 M5 12h14 M5 18h9',
-  shield: 'M12 3l8 3v6c0 5-3.5 8-8 9-4.5-1-8-4-8-9V6z', cap: 'M2 9l10-5 10 5-10 5z M6 11v5c3 2 9 2 12 0v-5', tool: 'M14 6a4 4 0 005 5l-9 9a2 2 0 01-3-3l9-9z', copy: 'M8 8h12v12H8z M16 8V4H4v12h4'
+  shield: 'M12 3l8 3v6c0 5-3.5 8-8 9-4.5-1-8-4-8-9V6z', cap: 'M2 9l10-5 10 5-10 5z M6 11v5c3 2 9 2 12 0v-5', tool: 'M14 6a4 4 0 005 5l-9 9a2 2 0 01-3-3l9-9z', copy: 'M8 8h12v12H8z M16 8V4H4v12h4',
+  'gamepad-2': 'M6 8h12a4 4 0 014 4v2a3 3 0 01-5 2l-1-2H8l-1 2a3 3 0 01-5-2v-2a4 4 0 014-4z M8 10v4 M6 12h4 M15 11h.01 M18 13h.01', heart: 'M12 20s-8-5-8-11a4.5 4.5 0 018-2 4.5 4.5 0 018 2c0 6-8 11-8 11z'
 };
 export function ico(n) {
   const s = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
   s.setAttribute('viewBox', '0 0 24 24'); s.setAttribute('class', 'i'); s.setAttribute('aria-hidden', 'true');
-  for (const d of P[n].split(' M')) { const p = document.createElementNS('http://www.w3.org/2000/svg', 'path'); p.setAttribute('d', (d[0] === 'M' ? '' : 'M') + d); s.append(p); }
+  for (const d of (P[n] || P.box).split(' M')) { const p = document.createElementNS('http://www.w3.org/2000/svg', 'path'); p.setAttribute('d', (d[0] === 'M' ? '' : 'M') + d); s.append(p); }
   return s;
 }
 export const badge = (t, tone = '', icon) => h('span', { class: 'badge ' + tone }, icon ? ico(icon) : null, t);

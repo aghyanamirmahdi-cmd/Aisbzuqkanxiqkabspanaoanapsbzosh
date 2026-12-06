@@ -1,4 +1,4 @@
-import { h, api, toast, guard, badge, empty, fmt, fa, confirmBox } from '/static/common.js?v=20261206-2';
+import { h, api, toast, guard, badge, empty, fmt, fa, confirmBox } from '/static/common.js?v=20261206-4';
 
 const API = '/api/m/games';
 const card = (game, actions = []) => h('article', { class: 'games-card' },
