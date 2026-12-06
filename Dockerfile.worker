@@ -1,0 +1,11 @@
+# Worker استنتاج SMART SCREEN (سرویس جدا با CPU/RAM کافی؛ حداقل پیشنهادی ۲ گیگابایت RAM برای E5-small)
+FROM python:3.12-slim
+ENV PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1 HF_HOME=/models
+WORKDIR /srv
+COPY requirements-worker.txt requirements.txt ./
+RUN pip install --no-cache-dir -r requirements-worker.txt
+COPY . .
+RUN useradd -m app && mkdir -p /models && chown -R app /srv /models
+USER app
+# مدل در اولین اجرا از Hugging Face دانلود می‌شود (روی /models؛ برای پایداری یک دیسک پایدار mount کنید)
+CMD ["python", "-m", "app.modules.impl.smart_screen.worker", "--warmup"]

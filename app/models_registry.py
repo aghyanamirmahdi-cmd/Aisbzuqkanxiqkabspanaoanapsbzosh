@@ -8,3 +8,5 @@ from app.modules.impl import anki as _anki  # noqa
 from app.subscriptions import models as _subs  # noqa
 from app.files import models as _files  # noqa
 from app.notifications import models as _notif  # noqa
+from app.modules.impl.smart_screen import models as _smart_screen  # noqa
+from app.modules.impl.study_space import models as _study_space  # noqa

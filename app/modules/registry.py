@@ -14,6 +14,12 @@ IMPLEMENTATIONS = {
                       description="همراه هوشمند مطالعه: برنامه‌ریزی هفتگی، مرور فاصله‌دار، تایمر مطالعه و تحلیل رفتار", route="/m/mindtrack", is_paid=False),
     "anki": dict(name="کارت‌های حافظه", icon="🗂️", category="education",
                  description="مثل Anki: فایل کارت (apkg، txt، csv) وارد کنید و با مرور فاصله‌دار حفظ کنید", route="/m/anki", is_paid=False),
+    "smart_screen": dict(name="SMART SCREEN", icon="🔬", category="research",
+                         description="غربالگری و اولویت‌بندی مقالات علمی برای مرورهای روایتی و نظام‌مند با پشتیبانی AI (تصمیم نهایی با پژوهشگر)",
+                         route="/m/smart_screen", is_paid=False),
+    "study_space": dict(name="StudySpace | فضای مطالعه", icon="📚", category="education",
+                        description="اتاق‌های مطالعه‌ی انفرادی و گروهی، کتابخانه‌ی مشترک، تایمر تمرکز و آمار مطالعه",
+                        route="/m/study_space", is_paid=False),
 }
 
 

@@ -18,6 +18,8 @@ from app.core.models import ErrorLog
 from app.core.security import hash_password
 from app.files.router import router as files_router
 from app.modules.impl import anki, mindtrack, study, tools
+from app.modules.impl.smart_screen.router import router as smart_screen_router
+from app.modules.impl.study_space.router import router as study_space_router
 from app.modules.registry import seed_builtin
 from app.modules.router import admin_router as modules_admin_router, router as modules_router
 from app.notifications.router import router as notif_router
@@ -64,7 +66,15 @@ async def lifespan(app: FastAPI):
     elif s.run_migrations:
         run_migrations(s.database_url)
     bootstrap(s)
+    # worker سبک جاسازی‌شده (اختیاری، پیش‌فرض خاموش): فقط import و lexical_only؛ هرگز مدل بارگذاری نمی‌کند
+    from app.modules.impl.smart_screen.config import load_config as ss_cfg
+    emb = None
+    if ss_cfg().worker_enabled:
+        from app.modules.impl.smart_screen.worker import start_embedded
+        emb = start_embedded()
     yield
+    if emb:
+        emb[1].set()
 
 
 def create_app() -> FastAPI:
@@ -78,12 +88,13 @@ def create_app() -> FastAPI:
     @app.middleware("http")
     async def headers(request: Request, call_next):
         r = await call_next(request)
-        r.headers.update({
-            "X-Content-Type-Options": "nosniff", "X-Frame-Options": "DENY", "Referrer-Policy": "same-origin",
-            "Content-Security-Policy": "default-src 'self'; img-src 'self' https: data:; frame-ancestors 'none'"
-                                       if not request.url.path.startswith("/docs") else ""})
-        if not r.headers["Content-Security-Policy"]:
-            del r.headers["Content-Security-Policy"]
+        # setdefault: endpointهایی مثل بارگذاری HTML ایزوله‌ی StudySpace CSP/X-Frame-Options مخصوص خود را دارند
+        for k, v in {"X-Content-Type-Options": "nosniff", "X-Frame-Options": "DENY",
+                     "Referrer-Policy": "same-origin"}.items():
+            r.headers.setdefault(k, v)
+        if not request.url.path.startswith("/docs"):
+            r.headers.setdefault("Content-Security-Policy",
+                                 "default-src 'self'; img-src 'self' https: data:; frame-ancestors 'none'")
         return r
 
     @app.exception_handler(Exception)
@@ -104,7 +115,7 @@ def create_app() -> FastAPI:
         return {"status": "ok"}
 
     for r in (auth_router, users_router, modules_router, modules_admin_router, subs_router, files_router,
-              notif_router, admin_router, study.router, tools.router, mindtrack.router, anki.router):
+              notif_router, admin_router, study.router, tools.router, mindtrack.router, anki.router, smart_screen_router, study_space_router):
         app.include_router(r)
 
     app.mount("/static", StaticFiles(directory=STATIC), name="static")

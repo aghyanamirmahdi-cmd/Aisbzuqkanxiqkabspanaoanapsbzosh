@@ -69,3 +69,71 @@ PostgreSQL (الزامی)، Object Storage (اختیاری، برای پلن ر�
 `app/modules/impl/anki.py` (API) + `anki_logic.py` (زمان‌بندی SM-2 و تجزیهٔ فایل) + `static/anki/anki.js` (رابط).
 ورود فایل: `.apkg` (خروجی قدیمی Anki؛ فقط متن و برچسب)، `.txt/.csv/.tsv` (روی، پشت، برچسب)، `.json`، و cloze با `{{c1::پاسخ}}`.
 جدول‌ها با مایگریشن `0004` ساخته می‌شوند و ماژول هنگام استارت به‌صورت خودکار ثبت می‌شود.
+
+
+## ماژول SMART SCREEN (غربالگری و اولویت‌بندی مقالات علمی)
+
+مسیر: `/m/smart_screen` · API: `/api/m/smart-screen/*` · کد: `app/modules/impl/smart_screen/` · UI: `app/static/smart-screen/`
+
+**اصول:** خروجی فقط *پیشنهاد* است و جایگزین ارزیابی انسانی نیست؛ هیچ رکوردی خودکار و غیرقابل‌بازگشت حذف نمی‌شود؛
+«امتیاز ارتباط» ≠ کیفیت علمی؛ «اطمینان تخمینی» کالیبره نشده و احتمال آماری نیست؛ نبود داده = «ناموجود» نه صفر.
+
+### معماری
+- **وب (FastAPI):** احراز هویت، پروژه/پروتکل، آپلود، ساخت و مدیریت job، نتایج، export. هیچ inference یا دانلود مدلی در وب انجام نمی‌شود.
+- **Worker:** `python -m app.modules.impl.smart_screen.worker` — jobها را از جدول `screening_jobs` (صف پایدار در DB) برمی‌دارد، batch به batch پردازش می‌کند، heartbeat می‌زند و پس از restart از آخرین cursor ادامه می‌دهد.
+  - **مستقل (`standalone`)**: مدل E5/SPECTER2 را بارگذاری و اجرا می‌کند. روی کامپیوتر خودتان یا سرویس دارای RAM کافی.
+  - **جاسازی‌شده (`embedded`)**: با `SMART_SCREEN_WORKER_ENABLED=1` داخل پردازش وب یک thread سبک اجرا می‌شود؛ **فقط** jobهای import و `lexical_only` را برمی‌دارد و هرگز مدل بارگذاری نمی‌کند.
+- ارتباط worker با وب: اتصال مستقیم به **همان دیتابیس** (`DATABASE_URL`). secretها فقط از Environment خوانده می‌شوند. فایل‌ها از `STORAGE_BACKEND` خوانده می‌شوند؛ پس برای worker روی ماشین دیگر از `db` یا `s3` استفاده کنید (`local` فقط روی یک ماشین).
+- روش‌های تحلیل (`SMART_SCREEN_MODEL_BACKEND` یا تنظیم هر پروژه): `e5_local` (پیش‌فرض: `intfloat/multilingual-e5-small`، پیشوند `query: `/`passage: `)، `specter2_local` (تجربی، راستی‌آزمایی نشده)، `lexical_only` (بدون مدل؛ هرگز به‌عنوان اجرای مدل AI گزارش نمی‌شود). `remote_worker` رزرو شده و هنوز پیاده‌سازی نشده.
+- اگر مدل در دسترس نباشد job با وضعیت `model_unavailable` متوقف می‌شود. جایگزین واژگانی فقط اگر در تنظیم پروژه «allow_fallback» را آگاهانه روشن کرده باشید اجرا می‌شود و با برچسب `lexical_fallback` ثبت می‌گردد.
+
+### نصب و اجرای محلی
+```bash
+pip install -r requirements.txt                 # وب (شامل openpyxl برای XLSX)
+export SECRET_KEY=$(python -c "import secrets;print(secrets.token_hex(32))")
+export DATABASE_URL=postgresql://...            # یا خالی برای SQLite محلی
+export RUN_MIGRATIONS=1                          # روی PostgreSQL: alembic upgrade head  (migration 0005 جدول‌های screening_* را می‌سازد)
+uvicorn app.main:app --reload
+
+# Worker با مدل (در محیط جدا/همان محیط):
+pip install -r requirements-worker.txt           # sentence-transformers + torch (حجیم: چند گیگابایت)
+export HF_HOME=$HOME/.cache/hf   # یا SMART_SCREEN_MODEL_CACHE_DIR
+python -m app.modules.impl.smart_screen.worker --warmup   # دانلود/گرم‌کردن مدل از Hugging Face و شروع پردازش
+python -m app.modules.impl.smart_screen.worker --once     # یک دور و خروج
+python -m app.modules.impl.smart_screen.worker --no-models  # فقط import و lexical_only
+```
+غیرفعال‌کردن مدل: `SMART_SCREEN_MODEL_BACKEND=lexical_only` یا انتخاب backend در تنظیمات پروژه. مدل هرگز در Git commit نمی‌شود.
+
+### Environment
+`SMART_SCREEN_ENABLED`, `SMART_SCREEN_MODEL_BACKEND`, `SMART_SCREEN_EMBEDDING_MODEL`, `SMART_SCREEN_MODEL_CACHE_DIR`, `SMART_SCREEN_BATCH_SIZE`,
+`SMART_SCREEN_MAX_IMPORT_RECORDS` (۱۰۰۰۰)، `SMART_SCREEN_MAX_FILE_MB` (۱۰)، `SMART_SCREEN_USER_QUOTA_MB` (۱۰۰)، `SMART_SCREEN_WORKER_ENABLED` (۰)،
+`SMART_SCREEN_WORKER_POLL_SECONDS`, `SMART_SCREEN_MAX_CONCURRENT_JOBS`, `SMART_SCREEN_MODEL_TIMEOUT_SECONDS`, `SMART_SCREEN_MODEL_LOAD_TIMEOUT_SECONDS`,
+`SMART_SCREEN_ALLOW_FALLBACK` (۰)، `SMART_SCREEN_STALE_JOB_SECONDS`, `SMART_SCREEN_PDF_ENABLED`/`SMART_SCREEN_OCR_ENABLED` (فاز ۲؛ هنوز اثری ندارند).
+محدودیت فایل و سهمیهٔ SMART SCREEN مستقل از `MAX_UPLOAD_MB`/`USER_QUOTA_MB` سایر ماژول‌هاست و آن‌ها را تغییر نمی‌دهد.
+فایل‌های import پس از پردازش موفق از storage پاک می‌شوند (رکورد خام در `raw_record` می‌ماند).
+
+### محدودیت‌های واقعی Render رایگان
+- نمونهٔ رایگان RAM/CPU کافی برای مدل Transformer ندارد؛ پردازش ۵٬۰۰۰–۱۰٬۰۰۰ مقاله با E5 روی آن **سریع یا تضمین‌شده نیست**. «مدل رایگان است» ≠ «اجرای آن بدون هزینه سخت‌افزار است».
+- سرویس رایگان ممکن است Sleep/Restart شود و فایل‌سیستم پایدار ندارد؛ cache مدل را پایدار فرض نکنید. job در DB می‌ماند و پس از برگشت از cursor ادامه می‌یابد.
+- روی Render رایگان با `SMART_SCREEN_WORKER_ENABLED=1` فقط import، dedup و غربالگری `lexical_only` کار می‌کند. برای E5: worker را روی کامپیوتر خودتان (با `DATABASE_URL` یک Postgres قابل‌دسترس) یا سرویس worker پولی (نمونهٔ کامنت‌شده در `render.yaml`، `Dockerfile.worker`) اجرا کنید. اگر worker متصل نباشد job در صف می‌ماند و UI پیام روشن می‌دهد.
+- `STORAGE_BACKEND=db` فایل‌ها را در PostgreSQL نگه می‌دارد؛ حجم‌های بزرگ‌تر → S3.
+
+### بکاپ و بازیابی
+از دیتابیس `pg_dump` بگیرید (جدول‌های `screening_*` شامل مقالات، تصمیم‌ها، تاریخچهٔ بازبینی و embeddingها). embeddingها قابل بازتولیدند و می‌توان حذفشان کرد. خروجی JSON پروژه (Export Center) برای backup منطقی کافی است.
+
+### تست‌ها
+```bash
+pytest -q                                              # همه (نیازمند requirements-dev)
+pytest -q tests/test_smart_screen_parsers.py tests/test_smart_screen_engine.py   # هستهٔ بدون وابستگی به DB/فریم‌ورک
+SMART_SCREEN_RUN_REAL_MODEL=1 pytest -s tests/test_smart_screen_real_model.py     # مدل واقعی E5 (نیازمند اینترنت و sentence-transformers)
+```
+در تست‌های `test_smart_screen_api.py` و `_engine.py` encoder یک **mock** است و فقط منطق job/worker/ModelManager را می‌آزماید؛ تست مدل واقعی جداست.
+
+### رفع خطاهای متداول
+- job در صف می‌ماند → worker مناسب اجرا نیست (پنل «وضعیت worker»)؛ یا backend پروژه مدل‌محور است ولی فقط worker جاسازی‌شده فعال است.
+- `model_unavailable` → اتصال به Hugging Face/RAM/نصب `requirements-worker.txt` را بررسی و job را «ادامه» دهید.
+- خطای `encoding` در import → فایل را با UTF-8 ذخیره کنید. فایل‌های XML با تعریف entity رد می‌شوند.
+- Excel شناسهٔ PMID را عوض می‌کند → از XLSX استفاده کنید (متنی ذخیره می‌شود) یا CSV را با Import Data باز کنید.
+
+### وضعیت فازها
+فاز ۱ (MVP) پیاده‌سازی شده است. **پیاده‌سازی نشده:** فاز ۲ (PDF/OCR/متن کامل)، اتصال به PubMed/Europe PMC/Crossref، ONNX/quantization، backend `remote_worker`، اعتبارسنجی با داده برچسب‌خورده (precision/recall/Brier/ECE)، فاز ۳. SPECTER2 کد دارد ولی روی مدل واقعی راستی‌آزمایی نشده.

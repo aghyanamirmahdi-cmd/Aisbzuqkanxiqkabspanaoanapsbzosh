@@ -19,3 +19,28 @@ services:
         sync: false
       - key: OWNER_PASSWORD
         sync: false
+      # SMART SCREEN: وب هرگز مدل بارگذاری نمی‌کند. worker جاسازی‌شده فقط import و lexical_only را اجرا می‌کند.
+      - key: SMART_SCREEN_WORKER_ENABLED
+        value: "1"
+      - key: SMART_SCREEN_MAX_FILE_MB
+        value: "10"
+  # ── اختیاری: worker مستقل برای مدل E5 (نیازمند پلن پولی با RAM کافی؛ پلن رایگان Render پشتیبانی نمی‌کند) ──
+  # برای فعال‌سازی، بلوک زیر را از حالت کامنت خارج و DATABASE_URL را همان دیتابیس سرویس وب بگذارید.
+  # - type: worker
+  #   name: smart-screen-worker
+  #   runtime: docker
+  #   dockerfilePath: ./Dockerfile.worker
+  #   plan: standard           # حداقل ~۲ گیگابایت RAM؛ هزینه دارد
+  #   envVars:
+  #     - key: DATABASE_URL
+  #       sync: false          # همان دیتابیس امن سرویس وب (Postgres خارجی)
+  #     - key: STORAGE_BACKEND
+  #       value: db
+  #     - key: SMART_SCREEN_MODEL_BACKEND
+  #       value: e5_local
+  #     - key: SMART_SCREEN_MODEL_CACHE_DIR
+  #       value: /models
+  #   disk:
+  #     name: models
+  #     mountPath: /models
+  #     sizeGB: 2
