@@ -382,7 +382,29 @@ def exams(user:User=Depends(current_user),db:Session=Depends(get_db)):
     if user.role==OWNER: rows += db.scalars(select(QBExam).where(QBExam.status=='published')).all()
     else: rows += db.scalars(select(QBExam).join(QBExamAccess,QBExamAccess.exam_id==QBExam.id).where(QBExam.status=='published',QBExamAccess.user_id==user.id)).all()
     rows=list({e.id:e for e in rows}.values())
-    return [{'id':e.id,'title':e.title,'description':e.description,'status':e.status,'visibility':e.visibility} for e in rows]
+    return [{'id':e.id,'title':e.title,'description':e.description,'status':e.status,'visibility':e.visibility,'current_version':e.current_version,'owner_id':e.owner_id,'can_manage':e.owner_id==user.id or user.role==OWNER} for e in rows]
+
+@router.get('/exam-users')
+def exam_users(user:User=Depends(current_user),db:Session=Depends(get_db)):
+    require_cap(db,user,'manage_exams')
+    rows=db.scalars(select(User).join(QBUserAccess,QBUserAccess.user_id==User.id).where(QBUserAccess.enabled==True,User.is_active==True).order_by(User.name,User.id)).all()
+    access={x.user_id:x for x in db.scalars(select(QBUserAccess).where(QBUserAccess.enabled==True)).all()}
+    return [{'id':u.id,'name':u.name,'email':u.email,'role':access[u.id].role} for u in rows]
+
+@router.get('/exams/{eid}/access')
+def get_exam_access(eid:int,user:User=Depends(current_user),db:Session=Depends(get_db)):
+    require_cap(db,user,'manage_exams'); exam=db.get(QBExam,eid)
+    if not exam or (exam.owner_id!=user.id and user.role!=OWNER):raise HTTPException(404,'آزمون یافت نشد')
+    ids=db.scalars(select(QBExamAccess.user_id).where(QBExamAccess.exam_id==eid)).all()
+    return {'visibility':exam.visibility,'user_ids':ids}
+
+@router.post('/exams/{eid}/unpublish')
+def unpublish_exam(eid:int,user:User=Depends(current_user),db:Session=Depends(get_db)):
+    require_cap(db,user,'manage_exams'); exam=db.get(QBExam,eid)
+    if not exam or (exam.owner_id!=user.id and user.role!=OWNER):raise HTTPException(404,'آزمون یافت نشد')
+    if db.scalar(select(QBAttempt.id).where(QBAttempt.exam_id==eid,QBAttempt.status=='in_progress')):
+        raise HTTPException(409,'تا پایان آزمون‌های در حال اجرا امکان لغو انتشار وجود ندارد')
+    exam.status='draft';log(db,user,'exam.unpublish','exam',eid,{'version':exam.current_version});db.commit();return {'ok':True,'status':'draft'}
 
 @router.post('/exams/{eid}/versions')
 def create_exam_version(eid:int,body:dict,user:User=Depends(current_user),db:Session=Depends(get_db)):
@@ -414,8 +436,9 @@ def set_exam_access(eid:int,body:dict,user:User=Depends(current_user),db:Session
     if not isinstance(ids,list) or len(ids)>1000:raise HTTPException(422,'فهرست کاربران نامعتبر است')
     try:normalized_ids=[int(x) for x in ids]
     except (TypeError,ValueError):raise HTTPException(422,'شناسه کاربر نامعتبر است')
-    valid=set(db.scalars(select(User.id).where(User.id.in_(normalized_ids))).all()) if normalized_ids else set()
-    if len(valid)!=len(set(normalized_ids)):raise HTTPException(422,'یکی از کاربران یافت نشد')
+    valid=set(db.scalars(select(User.id).join(QBUserAccess,QBUserAccess.user_id==User.id).where(
+        User.id.in_(normalized_ids),User.is_active==True,QBUserAccess.enabled==True)).all()) if normalized_ids else set()
+    if len(valid)!=len(set(normalized_ids)):raise HTTPException(422,'فقط کاربران فعال دارای دسترسی بانک سؤال را می‌توان به آزمون خصوصی افزود')
     db.query(QBExamAccess).filter_by(exam_id=eid).delete()
     for uid in valid:db.add(QBExamAccess(exam_id=eid,user_id=uid))
     exam.visibility='private';log(db,user,'exam.access_update','exam',eid,{'assigned':len(valid)});db.commit();return {'ok':True,'assigned':len(valid)}

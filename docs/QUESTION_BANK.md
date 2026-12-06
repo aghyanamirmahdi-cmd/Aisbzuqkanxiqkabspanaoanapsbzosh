@@ -30,7 +30,8 @@ Base path: `/api/question-bank`
 - `GET /reviews`, `POST /reviews/{id}/{approve|reject|revision}`
 - `GET /reviews/submissions`, `POST /reviews/submissions/{id}/{approve|reject|revision}`
 - `POST /imports/file`, `POST /imports/preview`, `POST /imports/{id}/commit`
-- `POST /exams`, `POST /exams/build-random`, `POST /exams/{id}/versions`, `POST /exams/{id}/publish`
+- `POST /exams`, `POST /exams/build-random`, `POST /exams/{id}/versions`, `POST /exams/{id}/publish`, `POST /exams/{id}/unpublish`
+- مدیریت آزمون خصوصی: `GET /exam-users`, `GET /exams/{id}/access`, `PUT /exams/{id}/access`؛ فهرست کاربران فقط حساب‌های فعال با دسترسی فعال بانک سؤال را برمی‌گرداند.
 - `POST /exams/{id}/attempts`, `GET /attempts/{id}`, `PUT /attempts/{id}/answers/{version_question_id}`, `POST /attempts/{id}/submit`
 - `GET /attempts/{id}/review`, `POST /attempts/{id}/grade-essay`
 - `GET /results`, `GET /results/all`
@@ -48,7 +49,7 @@ Base path: `/api/question-bank`
 
 ## محدودیت‌های نسخه فعلی
 
-- رابط کاربری پایه برای ساختار درس/دسته، ثبت سؤال، بازبینی، ورود گروهی، ساخت آزمون، شرکت و نتایج فراهم است؛ برخی عملیات مدیریتی پیشرفته از API قابل انجام‌اند و هنوز فرم اختصاصی کامل ندارند.
+- رابط کاربری مدیریت آزمون اکنون شامل تخصیص دسترسی آزمون خصوصی به کاربران مجاز، ساخت نسخه جدید، انتشار و لغو انتشار کنترل‌شده است. مشاهده تلاش‌ها و نمره‌دهی تشریحی از سطح دسترسی نتایج مدیر کل پیروی می‌کند.
 - سازوکار rate limit فعلی همان محدودساز درون‌پردازشی پروژه است؛ برای چند instance باید به Redis یا ذخیره‌ساز مشترک منتقل شود.
 - اعتبارسنجی فایل تصویری بر اساس امضای فرمت است؛ برای محیط production بهتر است پردازش/بازرمزگذاری تصویر و محدودیت‌های بیشتر ابعاد نیز اضافه شود.
 - هیچ قابلیت PDF یا استخراج سؤال از PDF در این ماژول وجود ندارد.

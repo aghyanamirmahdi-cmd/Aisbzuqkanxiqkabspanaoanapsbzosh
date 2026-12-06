@@ -1,4 +1,4 @@
-import { h, api, state, toast, guard, applyTheme, fmt, fmtD, fa, bytes, ico, badge, field, confirmBox, empty, errorState, load, shell, hooks } from '/static/common.js';
+import { h, api, state, toast, guard, applyTheme, fmt, fmtD, fa, bytes, ico, badge, field, confirmBox, empty, errorState, load, shell, hooks } from '/static/common.js?v=20261206-2';
 const root = document.getElementById('root');
 let mods = [], dash = null, sh = null, q = '';
 
@@ -181,7 +181,7 @@ VIEWS['m:smart_screen'] = main => {
 VIEWS['m:question_bank'] = main => {
   if (!document.getElementById('qb-css')) document.head.append(h('link', { id: 'qb-css', rel: 'stylesheet', href: '/static/question-bank/question-bank.css' }));
   const wrap = h('div', {}, h('div', { class: 'sk line' }), h('span', { class: 'sr' }, 'در حال بارگذاری…'));
-  const run = () => import('/static/question-bank/question-bank.js').then(m => m.mount(wrap, { user: state.user }))
+  const run = () => import('/static/question-bank/question-bank.js?v=20261206-2').then(m => m.mount(wrap, { user: state.user }))
     .catch(e => wrap.replaceChildren(errorState(e, () => { wrap.replaceChildren(h('div', { class: 'sk line' })); run(); })));
   main.append(wrap); run();
 };

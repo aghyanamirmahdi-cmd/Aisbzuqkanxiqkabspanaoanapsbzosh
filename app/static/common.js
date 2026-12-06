@@ -40,14 +40,36 @@ async function raw(url, opt) {
   catch (e) { throw new Error(e.name === 'AbortError' ? 'پاسخی از سرور نرسید؛ دوباره تلاش کنید' : 'اتصال به سرور برقرار نشد؛ اینترنت خود را بررسی کنید'); }
   finally { clearTimeout(t); }
 }
+async function refreshCsrf(force = false) {
+  if (csrf && !force) return csrf;
+  const r = await raw('/api/auth/csrf', { credentials: 'same-origin', cache: 'no-store' });
+  let d = null; try { d = await r.json(); } catch (_) {}
+  if (!r.ok || !d || typeof d.csrf !== 'string' || !d.csrf) {
+    csrf = null;
+    throw new Error('دریافت توکن امنیتی ناموفق بود؛ صفحه را تازه‌سازی و دوباره وارد شوید');
+  }
+  csrf = d.csrf;
+  return csrf;
+}
 export async function api(method, url, body, isForm) {
   netStart();
   try {
-    if (!csrf) { const c = await raw('/api/auth/csrf', { credentials: 'same-origin' }); csrf = (await c.json()).csrf; }
-    const opt = { method, headers: { 'x-csrf-token': csrf }, credentials: 'same-origin' };
-    if (body && !isForm) { opt.headers['content-type'] = 'application/json'; opt.body = JSON.stringify(body); }
-    if (isForm) opt.body = body;
-    const r = await raw(url, opt);
+    await refreshCsrf();
+    const send = () => {
+      const opt = { method, headers: { 'x-csrf-token': csrf }, credentials: 'same-origin' };
+      if (body && !isForm) { opt.headers['content-type'] = 'application/json'; opt.body = JSON.stringify(body); }
+      if (isForm) opt.body = body;
+      return raw(url, opt);
+    };
+    let r = await send();
+    // اگر نشست در تب دیگر تازه شده باشد، فقط خطای مشخص CSRF را یک‌بار با توکن جدید تکرار می‌کنیم.
+    if (r.status === 403) {
+      let check = null; try { check = await r.clone().json(); } catch (_) {}
+      if (check && check.detail === 'CSRF token نامعتبر است') {
+        await refreshCsrf(true);
+        r = await send();
+      }
+    }
     if (r.status === 204) return null;
     let d = null; try { d = await r.json(); } catch (_) {}
     if (!r.ok) {

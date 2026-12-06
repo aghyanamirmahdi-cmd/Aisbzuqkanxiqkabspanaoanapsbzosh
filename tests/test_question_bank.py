@@ -256,3 +256,44 @@ def test_category_scope_inheritance_is_consistent(app, new_client):
     owner.put(f'/api/question-bank/admin/users/{uid}/access', json={'enabled':True,'role':'author','scopes':[{'subject_id':sid,'category_id':parent,'include_descendants':True}]})
     allowed = author.post('/api/question-bank/questions', json={'subject_id':sid,'category_id':child,'question_type':'essay','text':'داخل محدوده','answer_key':{}})
     assert allowed.status_code == 200
+
+
+def test_exam_management_lists_only_enabled_module_users_and_can_revoke_publish(app, new_client):
+    owner = _owner_client(new_client)
+    sid = owner.post('/api/question-bank/subjects', json={'title': 'مدیریت آزمون خصوصی'}).json()['id']
+    qid = owner.post('/api/question-bank/questions', json={
+        'subject_id': sid, 'question_type': 'essay', 'text': 'پرسش نسخه‌دار', 'answer_key': {}
+    }).json()['id']
+    eid = owner.post('/api/question-bank/exams', json={
+        'title': 'آزمون خصوصی مدیریتی', 'question_ids': [qid], 'visibility': 'private'
+    }).json()['id']
+    participant = new_client(); assert participant.register('qb-assigned@example.com').status_code == 201
+    outsider = new_client(); assert outsider.register('qb-outsider@example.com').status_code == 201
+    users = owner.get('/api/question-bank/admin/users').json()
+    pid = next(x['id'] for x in users if x['email'] == 'qb-assigned@example.com')
+    oid = next(x['id'] for x in users if x['email'] == 'qb-outsider@example.com')
+    assert owner.put(f'/api/question-bank/admin/users/{pid}/access', json={'enabled': True, 'role': 'participant'}).status_code == 200
+    eligible = owner.get('/api/question-bank/exam-users')
+    assert eligible.status_code == 200 and any(x['id'] == pid for x in eligible.json())
+    assert all(x['id'] != oid for x in eligible.json())
+    assert owner.put(f'/api/question-bank/exams/{eid}/access', json={'user_ids': [oid]}).status_code == 422
+    assert owner.put(f'/api/question-bank/exams/{eid}/access', json={'user_ids': [pid]}).status_code == 200
+    assert owner.get(f'/api/question-bank/exams/{eid}/access').json()['user_ids'] == [pid]
+    assert owner.post(f'/api/question-bank/exams/{eid}/publish').status_code == 200
+    # An in-progress attempt blocks unpublishing so an active participant is not interrupted.
+    assert participant.post(f'/api/question-bank/exams/{eid}/attempts').status_code == 200
+    blocked = owner.post(f'/api/question-bank/exams/{eid}/unpublish')
+    assert blocked.status_code == 409
+
+
+def test_exam_can_be_unpublished_when_no_attempt_is_in_progress(app, new_client):
+    owner = _owner_client(new_client)
+    sid = owner.post('/api/question-bank/subjects', json={'title': 'لغو انتشار'}).json()['id']
+    qid = owner.post('/api/question-bank/questions', json={
+        'subject_id': sid, 'question_type': 'essay', 'text': 'پرسش لغو انتشار', 'answer_key': {}
+    }).json()['id']
+    eid = owner.post('/api/question-bank/exams', json={'title': 'آزمون لغو انتشار', 'question_ids': [qid]}).json()['id']
+    assert owner.post(f'/api/question-bank/exams/{eid}/publish').status_code == 200
+    result = owner.post(f'/api/question-bank/exams/{eid}/unpublish')
+    assert result.status_code == 200 and result.json()['status'] == 'draft'
+    assert all(x['id'] != eid for x in owner.get('/api/question-bank/exams').json()) is False  # owner retains draft

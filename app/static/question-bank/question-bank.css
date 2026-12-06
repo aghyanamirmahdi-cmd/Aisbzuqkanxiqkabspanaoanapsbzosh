@@ -8,3 +8,5 @@
 
 .qb-review-answer{background:var(--surface,rgba(127,127,127,.08));padding:.65rem;border-radius:10px;overflow-wrap:anywhere}
 .qb-stats{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:.8rem}.qb-stats .card strong{display:block;font-size:1.6rem;margin-top:.4rem}@media(max-width:650px){.qb-stats{grid-template-columns:1fr}}
+
+.qb-exam-meta{gap:.45rem;flex-wrap:wrap;margin:.6rem 0}.qb-exam-actions{gap:.45rem;flex-wrap:wrap;margin-top:.7rem}.qb-picker .state{padding:1rem}.qb-picker label span{min-width:0;overflow-wrap:anywhere}.qb-picker label small{display:block;margin-top:.2rem}
