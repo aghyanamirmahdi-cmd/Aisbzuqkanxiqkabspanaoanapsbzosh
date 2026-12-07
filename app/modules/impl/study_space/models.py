@@ -24,6 +24,7 @@ class SSRoom(Base):
     description: Mapped[str] = mapped_column(Text, default="")
     category: Mapped[str] = mapped_column(String(60), default="general", index=True)
     cover_file_id: Mapped[int | None] = mapped_column(ForeignKey("files.id", ondelete="SET NULL"))
+    cover_v: Mapped[int | None] = mapped_column(Integer)           # نسخه‌ی تصویر کاور (None = بدون کاور)؛ بلاب: ss/cover/{id}
     visibility: Mapped[str] = mapped_column(String(10), default=PRIVATE, index=True)
     join_policy: Mapped[str] = mapped_column(String(10), default="open")  # open | request
     max_members: Mapped[int] = mapped_column(Integer, default=10)

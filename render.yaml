@@ -33,6 +33,17 @@ services:
         sync: false
       - key: BOT_LINK_INTERVAL_SECONDS
         value: "240"
+      # ── بک‌آپ خودکار در گروه تلگرام (docs/BACKUP.md) ──
+      # از همان TELEGRAM_BOT_TOKEN و TELEGRAM_STORAGE_CHAT_ID استفاده می‌کند (برای گروه جدا: BACKUP_TELEGRAM_CHAT_ID).
+      # ربات باید در گروه ادمین با اجازهٔ «Pin messages» باشد.
+      - key: TELEGRAM_BOT_TOKEN
+        sync: false
+      - key: TELEGRAM_STORAGE_CHAT_ID
+        sync: false
+      - key: BACKUP_ENABLED
+        value: "true"
+      - key: BACKUP_INTERVAL_SECONDS
+        value: "60"
       - key: SMART_SCREEN_WORKER_ENABLED
         value: "1"
       - key: SMART_SCREEN_MAX_FILE_MB

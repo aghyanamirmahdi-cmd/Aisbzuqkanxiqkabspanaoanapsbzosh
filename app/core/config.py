@@ -30,6 +30,15 @@ class Settings:
         self.telegram_storage_chat_id = g("TELEGRAM_STORAGE_CHAT_ID", "")
         self.telegram_storage_enabled = g("TELEGRAM_STORAGE_ENABLED", "false").lower() in ("1", "true", "yes")
         self.telegram_api_base_url = g("TELEGRAM_API_BASE_URL", "https://api.telegram.org")
+        # ── بک‌آپ خودکار در گروه تلگرام (docs/BACKUP.md) ──
+        # پیش‌فرض: همان ربات و گروهی که برای ذخیره‌سازی تلگرام تنظیم شده؛ با BACKUP_TELEGRAM_CHAT_ID می‌شود گروه جدا داد.
+        self.backup_enabled = g("BACKUP_ENABLED", "true").strip().lower() in ("1", "true", "yes")
+        self.backup_chat_id = (g("BACKUP_TELEGRAM_CHAT_ID", "") or self.telegram_storage_chat_id or "").strip()
+        self.backup_interval = self._int("BACKUP_INTERVAL_SECONDS", 60, 15, 86400)
+        self.backup_part_mb = self._int("BACKUP_PART_MB", 18, 1, 19)       # getFile ربات‌ها حداکثر ۲۰MB را دانلود می‌کند
+        self.backup_max_total_mb = self._int("BACKUP_MAX_TOTAL_MB", 360, 1, 4000)
+        self.backup_keep_last = self._int("BACKUP_KEEP_LAST", 0, 0, 100000)  # 0 = هیچ بک‌آپ قدیمی پاک نشود
+        self.backup_skip_unchanged = g("BACKUP_SKIP_UNCHANGED", "false").strip().lower() in ("1", "true", "yes")
         self.payment_provider = g("PAYMENT_PROVIDER", "none")
         # ── اتصال دوطرفهٔ سایت ↔ ربات (keep-alive) ──
         # مقدارها پاک‌سازی می‌شوند: فاصله/خط جدید/گیومهٔ اضافه (کپی از پنل هاست) و نبودن http(s):// باعث می‌شد
@@ -44,6 +53,16 @@ class Settings:
         except ValueError:
             self.bot_link_interval = 240
             self.config_errors.append("BOT_LINK_INTERVAL_SECONDS عدد نیست؛ مقدار پیش‌فرض ۲۴۰ استفاده شد")
+
+    def _int(self, name: str, default: int, lo: int, hi: int) -> int:
+        raw = clean_secret(os.environ.get(name, ""))
+        if not raw:
+            return default
+        try:
+            return min(hi, max(lo, int(raw)))
+        except ValueError:
+            self.config_errors.append(f"{name} عدد نیست؛ مقدار پیش‌فرض {default} استفاده شد")
+            return default
 
     def _url(self, name: str) -> str:
         try:

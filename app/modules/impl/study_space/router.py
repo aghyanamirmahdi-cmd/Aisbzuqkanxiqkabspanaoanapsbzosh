@@ -14,6 +14,10 @@ from app.users.models import User
 
 from . import settings as S
 from .models import SSUserLimit
+from .admin import router as admin_router
+from .cover import router as cover_router
+from .health import router as health_router
+from .retention import router as retention_router
 from .rooms import router as rooms_router
 from .chat import router as chat_router
 from .library import router as library_router
@@ -24,6 +28,10 @@ from .timer_api import router as timer_router
 
 router = APIRouter(prefix="/api/m/study-space", tags=["study_space"])
 router.include_router(rooms_router)
+router.include_router(cover_router)
+router.include_router(admin_router)
+router.include_router(health_router)
+router.include_router(retention_router)
 router.include_router(chat_router)
 router.include_router(library_router)
 router.include_router(live_router)

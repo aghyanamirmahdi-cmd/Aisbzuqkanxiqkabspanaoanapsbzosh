@@ -14,6 +14,8 @@ from app import models_registry  # noqa: F401
 from app.admin.router import router as admin_router
 from app.admin.user_management import router as user_management_router
 from app.auth.router import router as auth_router
+from app.backup import service as backup_service
+from app.backup.router import router as backup_router
 from app.botlink import service as botlink_service
 from app.botlink.router import admin_router as botlink_admin_router, router as botlink_router
 from app.core import db as dbm
@@ -105,8 +107,26 @@ async def lifespan(app: FastAPI):
             if legacy_backend not in ("local", "db", "s3"):
                 raise RuntimeError("LEGACY_STORAGE_BACKEND must be local, db, or s3")
             conn.exec_driver_sql("UPDATE files SET storage_backend = ? WHERE storage_backend IS NULL", (legacy_backend,))
+            # ستون‌های جدید فروشگاه برای نصب‌های SQLite قبلی (create_all ستون جدید به جدول موجود اضافه نمی‌کند).
+            mp_additions = {
+                "mp_vendor_profiles": {"auto_publish": "BOOLEAN NOT NULL DEFAULT 0"},
+                "mp_products": {"delivery_info": "TEXT NOT NULL DEFAULT ''"},
+                "mp_checkouts": {"expires_at": "DATETIME NULL", "paid_at": "DATETIME NULL"},
+                "mp_vendor_orders": {"customer_note": "VARCHAR(500) NOT NULL DEFAULT ''", "paid_at": "DATETIME NULL"},
+                "mp_order_items": {"store_id": "INTEGER NULL", "store_name": "VARCHAR(160) NOT NULL DEFAULT ''",
+                                   "product_type": "VARCHAR(16) NOT NULL DEFAULT 'physical'",
+                                   "delivery_info": "TEXT NOT NULL DEFAULT ''"},
+                "mp_payments": {"provider_txn_ref": "VARCHAR(160) NOT NULL DEFAULT ''"},
+            }
+            for table, cols in mp_additions.items():
+                existing_cols = {c["name"] for c in inspect(conn).get_columns(table)}
+                for name, ddl in cols.items():
+                    if name not in existing_cols:
+                        conn.exec_driver_sql(f"ALTER TABLE {table} ADD COLUMN {name} {ddl}")
     elif s.run_migrations:
         run_migrations(s.database_url)
+    # بک‌آپ تلگرام: اگر این دیتابیس تازه/بدون سابقهٔ بک‌آپ است، پیام پین‌شدهٔ گروه پیش از seed و ساخت مالک ادغام می‌شود
+    backup_service.startup_restore()
     bootstrap(s)
     # worker سبک جاسازی‌شده (اختیاری، پیش‌فرض خاموش): فقط import و lexical_only؛ هرگز مدل بارگذاری نمی‌کند
     from app.modules.impl.smart_screen.config import load_config as ss_cfg
@@ -115,6 +135,7 @@ async def lifespan(app: FastAPI):
         from app.modules.impl.smart_screen.worker import start_embedded
         emb = start_embedded()
     link = botlink_service.start_background()
+    backup = backup_service.start_background()  # هر BACKUP_INTERVAL_SECONDS (پیش‌فرض ۶۰) یک زیپ کامل → گروه تلگرام + پین
 
     async def games_sweeper():
         # هر ۳۰ دقیقه Sessionهای رهاشدهٔ بازی‌ها بسته می‌شوند (علاوه بر پاک‌سازی هنگام شروع Session)
@@ -136,6 +157,9 @@ async def lifespan(app: FastAPI):
         emb[1].set()
     if link:
         link[1].set()
+    if backup:
+        backup[1].set()
+        backup_service.final_backup(timeout=20)  # آخرین بک‌آپ هنگام Deploy/Restart (بیشینه‌تلاش)
 
 
 def create_app() -> FastAPI:
@@ -177,7 +201,7 @@ def create_app() -> FastAPI:
 
     for r in (auth_router, users_router, modules_router, modules_admin_router, subs_router, files_router,
               notif_router, admin_router, user_management_router, mindtrack.router, anki.router, smart_screen_router, study_space_router, question_bank_router,
-              botlink_router, botlink_admin_router, marketplace_router, games_router):
+              botlink_router, botlink_admin_router, marketplace_router, games_router, backup_router):
         app.include_router(r)
 
     app.mount("/static", StaticFiles(directory=STATIC), name="static")
@@ -212,6 +236,13 @@ def create_app() -> FastAPI:
     @app.get("/m/games", include_in_schema=False)
     def games_page():
         return RedirectResponse(url="/#m:games", status_code=307)
+
+    @app.get("/study-space", include_in_schema=False)
+    @app.get("/study-space/{path:path}", include_in_schema=False)
+    def study_space_page(path: str = ""):
+        # آدرس‌های رسمی ماژول؛ همان اپ تک‌صفحه‌ای را سرو می‌کنند و app.js مسیر را به روتر داخلی نگاشت می‌کند.
+        # احراز هویت و مجوز واقعی فقط در API ها (require_module) اعمال می‌شود.
+        return FileResponse(STATIC / "index.html")
 
     @app.get("/admin", include_in_schema=False)
     def admin_page(request: Request):

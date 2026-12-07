@@ -163,3 +163,7 @@ SMART_SCREEN_RUN_REAL_MODEL=1 pytest -s tests/test_smart_screen_real_model.py   
 - بازی اولیه به‌صورت draft و غیرفعال seed می‌شود؛ مالک باید آن را منتشر و فعال کند.
 - در این checkpoint فقط entry point داخلی `reaction` فعال است. آپلود/اجرای بسته‌های HTML، اجرای فایل Python، و بازی‌های Snake/Memory/Tic-Tac-Toe/Minesweeper/Sudoku هنوز پشتیبانی نمی‌شوند.
 - پیش از استقرار، گزارش `docs/GAMES_MODULE.md` و `docs/GAMES_IMPLEMENTATION_REPORT.md` را ببینید. به‌ویژه زنجیرهٔ قدیمی Alembic از دیتابیس کاملاً خالی در `0013_marketplace` خطا دارد؛ migration جدید `0014` از head `0013` در SQLite تست شده، اما PostgreSQL در این محیط در دسترس نبوده است.
+
+## بک‌آپ خودکار در گروه تلگرام
+
+هر ۱ دقیقه یک zip کامل از همهٔ داده‌ها در گروه تلگرام ارسال و پین می‌شود؛ اگر دیتابیس خالی بالا بیاید، پیام پین‌شده با داده‌های فعلی ادغام می‌شود. راه‌اندازی، متغیرها و محدودیت‌ها: [`docs/BACKUP.md`](docs/BACKUP.md).

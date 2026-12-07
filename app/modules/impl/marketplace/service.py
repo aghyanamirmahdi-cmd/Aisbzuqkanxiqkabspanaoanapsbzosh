@@ -6,6 +6,7 @@ from app.core.db import utcnow
 from app.users.models import OWNER
 from .models import (VendorProfile, Store, Product, Cart, CartItem, CommissionRule,
                      LedgerEntry, PayoutRequest)
+from .pricing import effective_discount, price_fields, rating_fields
 
 
 def slugify(value: str) -> str:
@@ -26,11 +27,12 @@ def public_store(store: Store):
             "policies": store.policies or {}, "created_at": store.created_at.isoformat()}
 
 
-def public_product(p: Product, store: Store):
+def public_product(p: Product, store: Store, now=None):
+    now = now or utcnow()
     return {"id": p.id, "store_id": store.id, "store_name": store.name, "store_slug": store.slug,
             "name": p.name, "slug": p.slug, "short_description": p.short_description,
-            "description": p.description, "image": p.main_image_key, "price_minor": p.price_minor,
-            "discount_minor": p.discount_minor, "final_price_minor": p.price_minor-p.discount_minor,
+            "description": p.description, "image": p.main_image_key,
+            **price_fields(p, now), **rating_fields(p),
             "currency": p.currency, "available": p.product_type != "physical" or p.stock_qty > 0,
             "product_type": p.product_type, "category_id": p.category_id, "is_featured": p.is_featured}
 
@@ -44,11 +46,11 @@ def get_cart(db: Session, uid: int):
 
 def cart_view(db: Session, uid: int):
     cart = get_cart(db, uid); rows = db.execute(select(CartItem, Product, Store).join(Product, Product.id==CartItem.product_id).join(Store, Store.id==Product.store_id).where(CartItem.cart_id==cart.id)).all()
-    items=[]; total=0
+    items=[]; total=0; now=utcnow()
     for ci,p,s in rows:
         if p.status != "published" or s.status != "approved" or not s.is_public: continue
-        unit=p.price_minor-p.discount_minor; line=unit*ci.quantity; total+=line
-        items.append({"id":ci.id,"product_id":p.id,"quantity":ci.quantity,"product":public_product(p,s),"line_total_minor":line})
+        unit=p.price_minor-effective_discount(p,now); line=unit*ci.quantity; total+=line
+        items.append({"id":ci.id,"product_id":p.id,"quantity":ci.quantity,"product":public_product(p,s,now),"line_total_minor":line})
     return {"items":items,"subtotal_minor":total,"currency":items[0]["product"]["currency"] if items else "IRR"}
 
 

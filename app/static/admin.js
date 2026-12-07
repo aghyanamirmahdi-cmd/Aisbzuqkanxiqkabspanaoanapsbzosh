@@ -247,7 +247,7 @@ const V = {
     const fs = { key: F('کلید (انگلیسی)', 'text', { dir: 'ltr' }), name: F('نام'), description: F('توضیحات'), icon: F('آیکون (ایموجی)'), image_url: F('آدرس تصویر (https)', 'url', { dir: 'ltr' }), category: F('دسته‌بندی'), version: F('نسخه', 'text', { dir: 'ltr' }), route: F('مسیر', 'text', { dir: 'ltr' }) };
     const paid = inp('checkbox'), role = h('select', {}, h('option', { value: 'user' }, 'کاربر'), h('option', { value: 'admin' }, 'مدیر')), list = h('div');
     const loadM = () => tbl(list, '/api/admin/modules', [['', m => m.icon], ['کلید', m => m.key], ['نام', m => m.name], ['نسخه', m => m.version], ['نوع', m => badge(m.is_paid ? 'پولی' : 'رایگان', m.is_paid ? 'pri' : 'ok')], ['پیاده‌سازی', m => tone(m.implemented, 'دارد', 'ندارد')], ['وضعیت', m => tone(m.is_active, 'فعال', 'غیرفعال')],
-      ['', m => h('div', { class: 'row' }, h('button', { class: 'btn sm sec', type: 'button', onclick: guard(async () => { await api('PATCH', '/api/admin/modules/' + m.id, { is_active: !m.is_active }); loadM(); }) }, m.is_active ? 'غیرفعال‌سازی' : 'فعال‌سازی'),
+      ['', m => h('div', { class: 'row' }, m.key === 'study_space' ? h('a', { class: 'btn sm', href: '/#m:study_space/admin' }, 'مدیریت StudySpace') : null, h('button', { class: 'btn sm sec', type: 'button', onclick: guard(async () => { await api('PATCH', '/api/admin/modules/' + m.id, { is_active: !m.is_active }); loadM(); }) }, m.is_active ? 'غیرفعال‌سازی' : 'فعال‌سازی'),
         h('button', { class: 'btn sm sec', type: 'button', onclick: guard(async () => { await api('PATCH', '/api/admin/modules/' + m.id, { is_paid: !m.is_paid }); loadM(); }) }, m.is_paid ? 'رایگان کن' : 'پولی کن'))]]);
     box.append(list, h('form', { class: 'card', novalidate: true, onsubmit: guard(async e => { e.preventDefault(); const a = fs.key.setError(fs.key.i.value.trim() ? '' : 'کلید لازم است'), b = fs.name.setError(fs.name.i.value.trim() ? '' : 'نام لازم است'); if (!a || !b) return;
       const b2 = Object.fromEntries(Object.entries(fs).filter(([, v]) => v.i.value).map(([k, v]) => [k, v.i.value])); b2.is_paid = paid.checked; b2.min_role = role.value;
@@ -506,7 +506,23 @@ const V = {
         botlink.replaceChildren(h('h3', {}, 'اتصال ربات ↔ سایت'), lines, h('div', { class: 'row' }, run));
       }).catch(e => { botlink.lastChild.textContent = `وضعیت در دسترس نیست: ${e.message}`; });
       loadBotLink();
-      return [general, telegram, botlink]; });
+      const backupCard = h('div', { class: 'card stack' }, h('h3', {}, 'بک‌آپ خودکار تلگرام'), h('p', { class: 'mut' }, 'به‌طور دوره‌ای یک زیپ کامل از همهٔ داده‌ها در گروه تلگرام ارسال و پین می‌شود. اگر دیتابیس خالی بالا بیاید، پیام پین‌شده پیش از هر کاری با داده‌های فعلی ادغام می‌شود. بک‌آپ شامل اطلاعات کاربران است؛ گروه باید خصوصی باشد.'), h('div', { class: 'mut' }, 'در حال بررسی وضعیت…'));
+      const fmtSize = n => n == null ? '—' : (n < 1048576 ? Math.round(n / 1024) + ' KB' : (n / 1048576).toFixed(1) + ' MB');
+      const loadBackup = () => api('GET', '/api/admin/backup/status').then(st => {
+        const lb = st.last_backup;
+        const rows = [
+          h('div', {}, `وضعیت: ${st.healthy ? '🟢 سالم' : (st.configured && st.enabled ? '🟠 در انتظار یا ناموفق' : '🔴 غیرفعال یا پیکربندی ناقص')} · فاصله: ${st.interval_seconds} ثانیه · گروه: …${st.chat_tail || '—'}`),
+          h('div', {}, lb ? `آخرین بک‌آپ: ${fmtAge(st.last_ok_seconds_ago)} · ${fmtSize(lb.bytes)} · ${lb.parts} بخش · ${lb.rows} ردیف · ${lb.files} فایل · پین: ${lb.pin_ok ? 'بله' : 'خیر'}` : 'هنوز بک‌آپی ارسال نشده'),
+        ];
+        if (st.restored) rows.push(h('div', {}, `آخرین ادغام از پین: ${st.restored.at} · ${st.restored.rows_inserted} ردیف افزوده شد`));
+        if (st.last_error) rows.push(h('div', {}, `🔴 آخرین خطا: ${st.last_error.code} (${fmtAge(st.last_error_seconds_ago)})`));
+        (st.hints || []).forEach(x => rows.push(h('div', {}, (x.level === 'error' ? '🔴 ' : x.level === 'warn' ? '🟠 ' : 'ℹ️ ') + x.text)));
+        const runBtn = h('button', { class: 'btn sec', type: 'button', disabled: !st.configured || !st.enabled, onclick: guard(async () => { const r = await api('POST', '/api/admin/backup/run'); toast(r.ok ? (r.skipped ? 'بدون تغییر؛ ارسال نشد' : `بک‌آپ ارسال شد · ${fmtSize(r.bytes)}${r.pinned ? ' · پین شد' : ' · پین نشد'}`) : `ناموفق: ${r.error || r.skipped}`); await loadBackup(); }) }, 'بک‌آپ همین حالا');
+        const mergeBtn = h('button', { class: 'btn sec', type: 'button', disabled: !st.configured || !st.enabled, onclick: guard(async () => { if (!window.confirm('پیام پین‌شدهٔ گروه با داده‌های فعلی ادغام شود؟ ردیف‌های موجود بازنویسی نمی‌شوند و فقط موارد گم‌شده اضافه می‌شوند.')) return; const r = await api('POST', '/api/admin/backup/restore'); toast(r.status === 'restored' ? `ادغام شد · ${r.rows_inserted} ردیف افزوده شد` : (r.status === 'no_pinned_backup' ? 'پیام پین‌شدهٔ بک‌آپ پیدا نشد' : r.status)); await loadBackup(); }) }, 'ادغام از پیام پین‌شده');
+        backupCard.replaceChildren(h('h3', {}, 'بک‌آپ خودکار تلگرام'), h('div', { class: 'stack' }, ...rows), h('div', { class: 'row' }, runBtn, mergeBtn));
+      }).catch(e => { backupCard.lastChild.textContent = `وضعیت در دسترس نیست: ${e.message}`; });
+      loadBackup();
+      return [general, telegram, botlink, backupCard]; });
   },
 };
 boot();

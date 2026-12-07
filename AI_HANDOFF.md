@@ -466,3 +466,19 @@ See docs/GAMES_STAGE1_REPORT.md. Next planned: Stage 2 = Memory Cards + Snake en
 - فایل‌ها: `app/botlink/protocol.py` (جدید، فقط stdlib: پاک‌سازی، امضا، کد دلیل، `diagnose`)، `service.py` (بدون httpx؛ redirect با امضای تازه؛ `record_auth_failure`)، `router.py` (هدر `X-Bot-Link-Code`/`-Server-Time`؛ status با `fingerprint` و `hints`)، `app/core/config.py` (پاک‌سازی env + `config_errors`)، `bot/bot_link.py` و `bot/telegram_bot.py` (کلاینت مشترک `SiteClient`)، `app/static/admin.js` (نمایش hints/اثر انگشت)، `docs/BOT_LINK.md` (جدول عیب‌یابی).
 - تست: `tests/test_bot_link_client.py` و `tests/test_bot_link_protocol.py` (stdlib؛ بدون fastapi اجرا می‌شوند؛ ۲۱ تست PASS در sandbox). تست‌های FastAPI جدید در انتهای `tests/test_bot_link.py` اضافه شد ولی **اجرا نشده** (در sandbox نصب fastapi ممکن نبود) — اول `pytest -q tests/test_bot_link.py` را اجرا کنید.
 - تست واقعی روی Render/ربات واقعی انجام نشده؛ بعد از Deploy پنل مالک ← «اتصال ربات ↔ سایت» ← «تست همین حالا» و بخش «چرا وصل نیست» را ببینید.
+
+## Marketplace: تخفیف زمان‌دار + نظرات و امتیاز (۲۰۲۶-۱۲-۰۷)
+- فایل‌های جدید: `app/modules/impl/marketplace/pricing.py`، `reviews.py`، `migrations/versions/0018_marketplace_sales_reviews.py`، `tests/test_marketplace_sales_reviews.py`.
+- فایل‌های تغییرکرده: `models.py` (ستون‌های فروش ویژه/امتیاز روی Product + مدل `ProductReview`)، `service.py` (`public_product`, `cart_view`)، `orders.py` (تخفیف مؤثر یک‌بار با `disc` محاسبه و snapshot)، `router.py` (`ProductIn`، فیلتر/مرتب‌سازی، preview، mount شدن reviews router)، `stats.py`، `static/marketplace/marketplace.js|css`، `static/app.js` (نسخهٔ کش → `20261207-3`)، `docs/MARKETPLACE.md`.
+- قاعدهٔ مهم: هر جایی که قیمت نهایی لازم است باید از `pricing.effective_discount/price_fields` (یا `final_price_sql` در SQL) استفاده کند، نه `price_minor - discount_minor`.
+- **اجرا نشده:** در sandbox نگارش fastapi/sqlalchemy/pytest نبود. اجرا شده: `compileall`، `node --check marketplace.js`، تست منطق خالص `pricing.py`. قبل از ادامه: `pytest -q tests/test_marketplace_sales_reviews.py tests/test_marketplace_commerce.py tests/test_marketplace.py` و `alembic upgrade head` (روی DB موجود در head `0017`).
+- هشدار قبلی همچنان برقرار است: زنجیرهٔ migration روی DB کاملاً خالی (0001 ↔ 0013) مستقل از این تغییر مشکل دارد.
+
+
+## Backup (Telegram) — added after stage 14
+
+- `app/backup/`: `codec.py` (pure encode/caption/part logic), `archive.py` (consistent snapshot → zip of ALL tables + local files), `restore.py` (merge = insert-missing only), `telegram.py` (Bot API client), `service.py` (loop, pin/unpin, startup restore), `router.py` (`/api/admin/backup/*`, owner only).
+- Wiring in `app/main.py`: `startup_restore()` runs BEFORE `bootstrap()`; loop started after bot-link; final backup on shutdown.
+- No new tables/migrations: state lives in `settings` key `backup_state` (excluded from the archive). New models are picked up automatically via `Base.metadata`.
+- Not verified here: the full pytest suite (dependencies were not installable offline); only `codec.py` was executed. Run `pytest tests/test_backup.py` first.
+- Docs: `docs/BACKUP.md`.

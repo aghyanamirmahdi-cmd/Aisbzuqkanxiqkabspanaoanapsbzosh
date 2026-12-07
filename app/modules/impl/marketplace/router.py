@@ -1,8 +1,8 @@
-import hashlib, json, os, secrets
+import json, os, secrets
 from datetime import datetime
 from fastapi import APIRouter, Depends, HTTPException, Request, Query, UploadFile, File
-from pydantic import BaseModel, Field, field_validator
-from sqlalchemy import select, func, or_
+from pydantic import BaseModel, Field, field_validator, model_validator
+from sqlalchemy import select, func, or_, case
 from sqlalchemy.orm import Session
 from app.core.db import get_db, utcnow
 from app.core.deps import current_user, require_owner
@@ -12,11 +12,14 @@ from app.notifications.models import Notification
 from app.modules.access import require_module
 from app.users.models import OWNER, User
 from .models import (VendorProfile, Store, StoreCategory, Product, ProductCategory, CartItem, ProductImage,
-                     Checkout, VendorOrder, OrderItem, MarketplacePayment, LedgerEntry, MarketplaceUpload,
+                     VendorOrder, OrderItem, LedgerEntry, MarketplaceUpload,
                      CommissionRule, PayoutProfile, PayoutRequest, Refund, ShippingRecord)
+from .payments import payment_status
+from .pricing import (effective_discount, effective_discount_sql, final_price_sql, on_sale_sql, price_fields,
+                      rating_fields, to_naive_utc, validate_sale, vendor_sale_fields)
 from .permissions import require_vendor, store_for_vendor
 from .service import (slugify, vendor_profile, public_store, public_product, get_cart,
-                      cart_view, commission_for, vendor_balance, ledger_post, request_payout)
+                      cart_view, vendor_balance, ledger_post, request_payout)
 
 router=APIRouter(prefix="/api/m/marketplace",tags=["marketplace"])
 mod=Depends(require_module("marketplace"))
@@ -49,9 +52,25 @@ class ProductIn(BaseModel):
     sku: str=Field("",max_length=80)
     product_type: str=Field("physical",pattern="^(physical|digital|service)$")
     main_image_key: str=Field("",max_length=500)
+    image_keys: list[str]=Field(default_factory=list,max_length=6)
+    delivery_info: str=Field("",max_length=5000)
+    # تخفیف زمان‌دار (اختیاری). تاریخ‌ها ISO-8601 هستند؛ مقدار بدون منطقهٔ زمانی UTC فرض می‌شود.
+    sale_discount_minor: int=Field(default=0,ge=0,le=2_000_000_000)
+    sale_starts_at: datetime|None=None
+    sale_ends_at: datetime|None=None
     @field_validator("currency")
     @classmethod
     def currency_upper(cls,v): return v.upper()
+    @field_validator("sale_starts_at","sale_ends_at")
+    @classmethod
+    def sale_dates_utc(cls,v): return to_naive_utc(v)
+    @model_validator(mode="after")
+    def sale_consistent(self):
+        if self.sale_discount_minor<=0:
+            self.sale_discount_minor=0;self.sale_starts_at=None;self.sale_ends_at=None;return self
+        err=validate_sale(self.price_minor,self.sale_discount_minor,self.sale_starts_at,self.sale_ends_at,utcnow(),require_future_end=False)
+        if err:raise ValueError(err)
+        return self
     @field_validator("discount_minor")
     @classmethod
     def discount_valid(cls,v,info):
@@ -95,6 +114,7 @@ class VendorGrant(BaseModel):
     can_request_payout:bool=False
     max_stores:int=Field(1,ge=1,le=100)
     product_publish_limit:int=Field(0,ge=0,le=100000)
+    auto_publish:bool=False
 class ReviewDecision(BaseModel):
     approve:bool
     reason:str=Field("",max_length=500)
@@ -136,16 +156,6 @@ def require_owner_module(user:User=Depends(require_owner), db:Session=Depends(ge
     # Owner is implicitly allowed by module access if module is active; require_module handles this on regular endpoints.
     return user
 
-@router.get("/status")
-def status(user:User=Depends(current_user), db:Session=Depends(get_db)):
-    from app.modules.models import Module
-    from app.modules.access import check_access
-    m=db.scalar(select(Module).where(Module.key=="marketplace"))
-    ok,reason=check_access(db,user,m) if m else (False,"missing")
-    p=vendor_profile(db,user.id)
-    return {"module_access":ok,"reason":reason,"vendor_status":p.status if p else None,
-            "checkout_enabled":False,"checkout_reason":"درگاه پرداخت واقعی پیکربندی نشده است"}
-
 @router.post("/vendor/apply",status_code=201)
 def apply_vendor(body:ApplyIn,user:User=Depends(current_user),db:Session=Depends(get_db)):
     limit_action(user,"vendor-apply",5,3600)
@@ -162,7 +172,7 @@ def apply_vendor(body:ApplyIn,user:User=Depends(current_user),db:Session=Depends
 def vendor_me(user:User=Depends(current_user),db:Session=Depends(get_db)):
     p=vendor_profile(db,user.id)
     if not p:return {"status":"not_applied"}
-    return {"status":p.status,"application_note":p.application_note,"permissions":{k:getattr(p,k) for k in ("can_create_store","can_publish_products","can_manage_orders","can_view_finances","can_request_payout")},"max_stores":p.max_stores}
+    return {"status":p.status,"application_note":p.application_note,"permissions":{k:getattr(p,k) for k in ("can_create_store","can_publish_products","can_manage_orders","can_view_finances","can_request_payout")},"max_stores":p.max_stores,"auto_publish":p.auto_publish,"product_publish_limit":p.product_publish_limit}
 
 @router.post("/stores",status_code=201)
 def create_store(body:StoreIn,user:User=Depends(require_vendor("can_create_store")),db:Session=Depends(get_db),_=mod):
@@ -173,7 +183,7 @@ def create_store(body:StoreIn,user:User=Depends(require_vendor("can_create_store
     if user.role!=OWNER and count>=p.max_stores: raise HTTPException(409,"به سقف تعداد فروشگاه مجاز رسیده‌اید")
     slug=slugify(body.name)
     if db.scalar(select(Store.id).where(Store.slug==slug)): slug+= "-"+secrets.token_hex(3)
-    data=body.model_dump(); data["slug"]=slug
+    data=body.model_dump(); data["slug"]=slug; data["logo_key"]=""; data["cover_key"]=""  # لوگو/کاور بعد از ساخت فروشگاه و آپلود قابل ثبت است
     row=Store(vendor_id=user.id,status="pending_review",is_public=False,**data); db.add(row)
     notify_owner(db,"فروشگاه جدید در انتظار بررسی",f"فروشگاه {row.name} توسط کاربر {user.id} ثبت شد")
     audit(db,user,"marketplace.store.create",slug,request=None); db.commit(); db.refresh(row)
@@ -189,8 +199,12 @@ def update_store(store_id:int,body:StoreIn,user:User=Depends(require_vendor("can
     s=store_for_vendor(db,store_id,user)
     if body.category_id and not db.scalar(select(StoreCategory.id).where(StoreCategory.id==body.category_id)):raise HTTPException(422,"دسته‌بندی فروشگاه نامعتبر است")
     if s.status=="suspended": raise HTTPException(409,"فروشگاه تعلیق شده است")
+    if s.status=="closed": raise HTTPException(409,"فروشگاه بسته شده است")
+    check_image_key(db,s,body.logo_key);check_image_key(db,s,body.cover_key)
+    vp=vendor_profile(db,user.id)
     for k,v in body.model_dump().items(): setattr(s,k,v)
-    s.status="pending_review";s.is_public=False
+    if not (vp and vp.auto_publish and s.status=="approved"):
+        s.status="pending_review";s.is_public=False
     db.commit();return {"id":s.id,"status":s.status}
 
 @router.post("/stores/{store_id}/submit")
@@ -232,6 +246,10 @@ def product_media(file_name:str,request:Request,db:Session=Depends(get_db)):
     if "/" in file_name or ".." in file_name:raise HTTPException(404,"تصویر یافت نشد")
     key="marketplace/products/"+file_name
     found=db.scalar(select(Product.id).join(Store,Store.id==Product.store_id).where(Product.main_image_key==key,Product.status=="published",Store.status=="approved",Store.is_public.is_(True)))
+    if not found:
+        found=db.scalar(select(ProductImage.id).join(Product,Product.id==ProductImage.product_id).join(Store,Store.id==Product.store_id).where(ProductImage.file_key==key,Product.status=="published",Store.status=="approved",Store.is_public.is_(True)))
+    if not found:
+        found=db.scalar(select(Store.id).where(or_(Store.logo_key==key,Store.cover_key==key),Store.status=="approved",Store.is_public.is_(True)))
     private=False
     if not found:
         # Not public yet: only the uploading vendor or the platform owner may preview it.
@@ -250,7 +268,16 @@ def product_media(file_name:str,request:Request,db:Session=Depends(get_db)):
 def my_store_products(store_id:int,user:User=Depends(require_vendor("can_publish_products")),db:Session=Depends(get_db),_=mod):
     store=store_for_vendor(db,store_id,user)
     rows=db.scalars(select(Product).where(Product.store_id==store.id).order_by(Product.created_at.desc())).all()
-    return [{"id":p.id,"name":p.name,"slug":p.slug,"price_minor":p.price_minor,"discount_minor":p.discount_minor,"stock_qty":p.stock_qty,"status":p.status,"product_type":p.product_type,"main_image_key":p.main_image_key} for p in rows]
+    now=utcnow()
+    return [{"id":p.id,"name":p.name,"slug":p.slug,**price_fields(p,now),**vendor_sale_fields(p,now),**rating_fields(p),"stock_qty":p.stock_qty,"status":p.status,"product_type":p.product_type,"main_image_key":p.main_image_key,"short_description":p.short_description,"sku":p.sku,"is_featured":p.is_featured} for p in rows]
+
+@router.get("/products/{product_id}/mine")
+def my_product_detail(product_id:int,user:User=Depends(require_vendor("can_publish_products")),db:Session=Depends(get_db),_=mod):
+    p=db.get(Product,product_id)
+    if not p:raise HTTPException(404,"محصول یافت نشد")
+    store_for_vendor(db,p.store_id,user)
+    imgs=db.scalars(select(ProductImage).where(ProductImage.product_id==p.id).order_by(ProductImage.sort_order,ProductImage.id)).all()
+    return {"id":p.id,"store_id":p.store_id,"name":p.name,"short_description":p.short_description,"description":p.description,"category_id":p.category_id,"price_minor":p.price_minor,"discount_minor":p.discount_minor,**vendor_sale_fields(p,utcnow()),"currency":p.currency,"stock_qty":p.stock_qty,"sku":p.sku,"product_type":p.product_type,"status":p.status,"main_image_key":p.main_image_key,"image_keys":[i.file_key for i in imgs],"delivery_info":p.delivery_info or ""}
 
 @router.post("/stores/{store_id}/products",status_code=201)
 def create_product(store_id:int,body:ProductIn,user:User=Depends(require_vendor("can_publish_products")),db:Session=Depends(get_db),_=mod):
@@ -258,15 +285,21 @@ def create_product(store_id:int,body:ProductIn,user:User=Depends(require_vendor(
     if body.category_id and not db.scalar(select(ProductCategory.id).where(ProductCategory.id==body.category_id)):raise HTTPException(422,"دسته‌بندی محصول نامعتبر است")
     s=store_for_vendor(db,store_id,user)
     check_image_key(db,s,body.main_image_key)
+    for k in body.image_keys:check_image_key(db,s,k)
     if s.status not in ("approved",): raise HTTPException(409,"ابتدا باید فروشگاه تأیید شود")
     if body.discount_minor>body.price_minor: raise HTTPException(422,"تخفیف نامعتبر است")
+    sale_err=validate_sale(body.price_minor,body.sale_discount_minor,body.sale_starts_at,body.sale_ends_at,utcnow(),require_future_end=True)
+    if sale_err:raise HTTPException(422,sale_err)
     vp=vendor_profile(db,user.id)
     product_count=db.scalar(select(func.count(Product.id)).join(Store,Store.id==Product.store_id).where(Store.vendor_id==user.id)) or 0
     if vp and vp.product_publish_limit and product_count>=vp.product_publish_limit:raise HTTPException(409,"به سقف تعداد محصولات مجاز رسیده‌اید")
     slug=slugify(body.name)
     if db.scalar(select(Product.id).where(Product.store_id==s.id,Product.slug==slug)):slug+="-"+secrets.token_hex(3)
-    p=Product(store_id=s.id,slug=slug,status="pending_review",**body.model_dump());db.add(p)
-    notify_owner(db,"محصول جدید در انتظار بررسی",f"محصول {p.name} در فروشگاه {s.name}")
+    data=body.model_dump();gallery=data.pop("image_keys")
+    trusted=bool(vp and vp.auto_publish)
+    p=Product(store_id=s.id,slug=slug,status="published" if trusted else "pending_review",**data);db.add(p);db.flush()
+    for i,k in enumerate(gallery):db.add(ProductImage(product_id=p.id,file_key=k,sort_order=i))
+    if not trusted:notify_owner(db,"محصول جدید در انتظار بررسی",f"محصول {p.name} در فروشگاه {s.name}")
     db.commit();db.refresh(p)
     return {"id":p.id,"slug":p.slug,"status":p.status}
 
@@ -278,8 +311,38 @@ def update_product(product_id:int,body:ProductIn,user:User=Depends(require_vendo
     if s.status!="approved":raise HTTPException(409,"فروشگاه فعال نیست")
     if body.category_id and not db.scalar(select(ProductCategory.id).where(ProductCategory.id==body.category_id)):raise HTTPException(422,"دسته‌بندی محصول نامعتبر است")
     check_image_key(db,s,body.main_image_key)
-    for k,v in body.model_dump().items():setattr(p,k,v)
-    p.status="pending_review";db.commit();return {"id":p.id,"status":p.status}
+    for k in body.image_keys:check_image_key(db,s,k)
+    if p.status=="archived":raise HTTPException(409,"محصول بایگانی‌شده است؛ ابتدا آن را از بایگانی خارج کنید")
+    data=body.model_dump();gallery=data.pop("image_keys")
+    sale_keys=("sale_discount_minor","sale_starts_at","sale_ends_at")
+    sale_before=tuple(getattr(p,k) for k in sale_keys)
+    if not (set(sale_keys)&body.model_fields_set):
+        for k in sale_keys:data.pop(k)  # کلاینت قدیمی که فیلد تخفیف زمان‌دار نفرستاده، تخفیف فعلی را پاک نمی‌کند
+    elif tuple(data[k] for k in sale_keys)!=sale_before:
+        sale_err=validate_sale(body.price_minor,body.sale_discount_minor,body.sale_starts_at,body.sale_ends_at,utcnow(),require_future_end=True)
+        if sale_err:raise HTTPException(422,sale_err)
+    old_gallery=[i.file_key for i in db.scalars(select(ProductImage).where(ProductImage.product_id==p.id).order_by(ProductImage.sort_order,ProductImage.id))]
+    # فقط تغییر محتوا نیازمند بازبینی است؛ قیمت/تخفیف/موجودی/SKU/اطلاعات تحویل روی وضعیت اثر ندارد.
+    content_changed=any(getattr(p,k)!=data[k] for k in ("name","short_description","description","category_id","product_type","main_image_key","currency")) or old_gallery!=gallery
+    for k,v in data.items():setattr(p,k,v)
+    vp=vendor_profile(db,user.id)
+    if content_changed and (not (vp and vp.auto_publish) or p.status in ("rejected","suspended")):p.status="pending_review"
+    if old_gallery!=gallery:
+        for i in db.scalars(select(ProductImage).where(ProductImage.product_id==p.id)):db.delete(i)
+        for n,k in enumerate(gallery):db.add(ProductImage(product_id=p.id,file_key=k,sort_order=n))
+    if tuple(getattr(p,k) for k in sale_keys)!=sale_before:
+        audit(db,user,"marketplace.product.sale",str(p.id),{"sale_discount_minor":p.sale_discount_minor,"starts":str(p.sale_starts_at),"ends":str(p.sale_ends_at)})
+    db.commit();return {"id":p.id,"status":p.status}
+
+@router.post("/products/{product_id}/unarchive")
+def unarchive_product(product_id:int,user:User=Depends(require_vendor("can_publish_products")),db:Session=Depends(get_db),_=mod):
+    p=db.get(Product,product_id)
+    if not p:raise HTTPException(404,"محصول یافت نشد")
+    s=store_for_vendor(db,p.store_id,user)
+    if p.status!="archived":raise HTTPException(409,"محصول بایگانی‌شده نیست")
+    if s.status!="approved":raise HTTPException(409,"فروشگاه فعال نیست")
+    vp=vendor_profile(db,user.id)
+    p.status="published" if (vp and vp.auto_publish) else "pending_review";db.commit();return {"status":p.status}
 
 @router.get("/stores")
 def list_stores(q:str="",category_id:int|None=None,page:int=1,page_size:int=20,db:Session=Depends(get_db),_=mod):
@@ -298,18 +361,25 @@ def store_detail(slug:str,db:Session=Depends(get_db),_=mod):
     return {**public_store(s),"products":[public_product(p,s) for p in products]}
 
 @router.get("/products")
-def list_products(q:str="",category_id:int|None=None,store_id:int|None=None,min_price:int|None=None,max_price:int|None=None,sort:str="new",page:int=1,page_size:int=24,db:Session=Depends(get_db),_=mod):
+def list_products(q:str="",category_id:int|None=None,store_id:int|None=None,min_price:int|None=None,max_price:int|None=None,on_sale:bool=False,min_rating:float|None=Query(None,ge=1,le=5),sort:str="new",page:int=1,page_size:int=24,db:Session=Depends(get_db),_=mod):
     stmt=select(Product,Store).join(Store,Store.id==Product.store_id).where(Product.status=="published",Store.status=="approved",Store.is_public.is_(True))
     if q:stmt=stmt.where(or_(Product.name.ilike(f"%{q[:80]}%"),Product.short_description.ilike(f"%{q[:80]}%")))
     if category_id:stmt=stmt.where(Product.category_id==category_id)
     if store_id:stmt=stmt.where(Store.id==store_id)
-    if min_price is not None:stmt=stmt.where(Product.price_minor-Product.discount_minor>=max(0,min_price))
-    if max_price is not None:stmt=stmt.where(Product.price_minor-Product.discount_minor<=max(0,max_price))
-    order=Product.price_minor.asc() if sort=="price_asc" else Product.price_minor.desc() if sort=="price_desc" else Product.created_at.desc()
+    now=utcnow();final=final_price_sql(now)
+    if min_price is not None:stmt=stmt.where(final>=max(0,min_price))
+    if max_price is not None:stmt=stmt.where(final<=max(0,max_price))
+    if on_sale:stmt=stmt.where(on_sale_sql(now))
+    if min_rating is not None:stmt=stmt.where(Product.rating_count>0,Product.rating_sum>=min_rating*Product.rating_count)
     if sort=="featured":stmt=stmt.order_by(Product.is_featured.desc(),Product.created_at.desc())
-    if sort!="featured":stmt=stmt.order_by(order)
-    rows=db.execute(stmt.offset((max(1,page)-1)*min(max(1,page_size),50)).limit(min(max(1,page_size),50))).all()
-    return [public_product(p,s) for p,s in rows]
+    elif sort=="rating":stmt=stmt.order_by(case((Product.rating_count>0,Product.rating_sum*1.0/Product.rating_count),else_=0).desc(),Product.rating_count.desc(),Product.created_at.desc())
+    elif sort=="discount":stmt=stmt.order_by((effective_discount_sql(now)*1.0/case((Product.price_minor>0,Product.price_minor),else_=1)).desc(),Product.created_at.desc())
+    elif sort=="price_asc":stmt=stmt.order_by(final.asc(),Product.id.asc())
+    elif sort=="price_desc":stmt=stmt.order_by(final.desc(),Product.id.desc())
+    else:stmt=stmt.order_by(Product.created_at.desc())
+    size=min(max(1,page_size),50)
+    rows=db.execute(stmt.offset((max(1,page)-1)*size).limit(size)).all()
+    return [public_product(p,s,now) for p,s in rows]
 
 @router.get("/products/{product_id}")
 def product_detail(product_id:int,db:Session=Depends(get_db),_=mod):
@@ -317,7 +387,8 @@ def product_detail(product_id:int,db:Session=Depends(get_db),_=mod):
     if not p or p.status!="published":raise HTTPException(404,"محصول یافت نشد")
     s=db.get(Store,p.store_id)
     if not s or s.status!="approved" or not s.is_public:raise HTTPException(404,"محصول یافت نشد")
-    return public_product(p,s)
+    imgs=db.scalars(select(ProductImage).where(ProductImage.product_id==p.id).order_by(ProductImage.sort_order,ProductImage.id)).all()
+    return {**public_product(p,s),"images":[i.file_key for i in imgs]}
 
 @router.get("/cart")
 def get_cart_api(user:User=Depends(current_user),db:Session=Depends(get_db),_=mod):return cart_view(db,user.id)
@@ -348,32 +419,6 @@ def delete_cart_item(item_id:int,user:User=Depends(current_user),db:Session=Depe
     cart=get_cart(db,user.id);item=db.scalar(select(CartItem).where(CartItem.id==item_id,CartItem.cart_id==cart.id))
     if not item:raise HTTPException(404,"ردیف سبد خرید یافت نشد")
     db.delete(item);db.commit()
-
-@router.post("/checkout")
-def checkout_disabled(user:User=Depends(current_user),db:Session=Depends(get_db),_=mod):
-    # Fail closed: no checkout/order/payment state is created until a real documented adapter exists.
-    from app.core.config import get_settings
-    from app.subscriptions.gateway import get_gateway, GatewayNotConfigured
-    provider=get_settings().payment_provider
-    try:
-        gateway=get_gateway(provider)
-        raise GatewayNotConfigured()
-    except GatewayNotConfigured:
-        raise HTTPException(503,"پرداخت فروشگاه فعلاً غیرفعال است؛ درگاه واقعی و روش تأیید آن پیکربندی نشده است")
-
-@router.get("/vendor/orders")
-def vendor_orders(user:User=Depends(require_vendor("can_manage_orders")),db:Session=Depends(get_db),_=mod):
-    rows=db.scalars(select(VendorOrder).where(VendorOrder.vendor_id==user.id).order_by(VendorOrder.created_at.desc()).limit(100)).all()
-    return [{"id":o.id,"order_number":o.order_number,"total_minor":o.total_minor,"currency":o.currency,"status":o.status,"payment_status":o.payment_status} for o in rows]
-
-@router.patch("/vendor/orders/{order_id}/status")
-def vendor_update_order_status(order_id:int,status:str=Query(pattern="^(processing|shipped|delivered|completed|cancelled)$"),user:User=Depends(require_vendor("can_manage_orders")),db:Session=Depends(get_db),request:Request=None):
-    o=db.scalar(select(VendorOrder).where(VendorOrder.id==order_id,VendorOrder.vendor_id==user.id).with_for_update())
-    if not o:raise HTTPException(404,"سفارش یافت نشد")
-    allowed={"paid":{"processing","cancelled"},"processing":{"shipped","delivered","cancelled"},"shipped":{"delivered"},"delivered":{"completed"}}
-    if status not in allowed.get(o.status,set()):raise HTTPException(409,"تغییر وضعیت سفارش مجاز نیست")
-    o.status=status;notify(db,o.customer_id,"به‌روزرسانی سفارش",f"سفارش {o.order_number}: {status}")
-    audit(db,user,"marketplace.order.status",str(o.id),{"status":status},request);db.commit();return {"status":o.status}
 
 @router.get("/vendor/finance")
 def vendor_finance(user:User=Depends(require_vendor("can_view_finances")),db:Session=Depends(get_db),_=mod):
@@ -435,35 +480,22 @@ def my_payouts(user:User=Depends(require_vendor("can_request_payout")),db:Sessio
     rows=db.scalars(select(PayoutRequest).where(PayoutRequest.vendor_id==user.id).order_by(PayoutRequest.created_at.desc())).all()
     return [{"id":r.id,"amount_minor":r.amount_minor,"currency":r.currency,"status":r.status,"created_at":r.created_at.isoformat()} for r in rows]
 
-@router.get("/orders/mine")
-def customer_orders(user:User=Depends(current_user),db:Session=Depends(get_db),_=mod):
-    rows=db.scalars(select(VendorOrder).where(VendorOrder.customer_id==user.id).order_by(VendorOrder.created_at.desc()).limit(100)).all()
-    return [{"id":o.id,"order_number":o.order_number,"total_minor":o.total_minor,"currency":o.currency,"status":o.status,"payment_status":o.payment_status,"created_at":o.created_at.isoformat()} for o in rows]
-
-@router.get("/orders/{order_id}")
-def customer_order_detail(order_id:int,user:User=Depends(current_user),db:Session=Depends(get_db),_=mod):
-    o=db.get(VendorOrder,order_id)
-    if not o or (o.customer_id!=user.id and o.vendor_id!=user.id and user.role!=OWNER):raise HTTPException(404,"سفارش یافت نشد")
-    items=db.scalars(select(OrderItem).where(OrderItem.order_id==o.id)).all()
-    shipping=db.scalar(select(ShippingRecord).where(ShippingRecord.order_id==o.id))
-    return {"id":o.id,"order_number":o.order_number,"total_minor":o.total_minor,"currency":o.currency,"status":o.status,"payment_status":o.payment_status,"shipping":{"carrier":shipping.carrier,"tracking_code":shipping.tracking_code,"status":shipping.status} if shipping else None,"items":[{"name":i.product_name,"quantity":i.quantity,"unit_price_minor":i.unit_price_minor,"discount_minor":i.discount_minor,"commission_minor":i.commission_minor,"line_total_minor":i.line_total_minor} for i in items]}
-
 @router.get("/checkout/preview")
 def checkout_preview(user:User=Depends(current_user),db:Session=Depends(get_db),_=mod):
     """Server-calculated preview only; creates no order and reserves no stock while payment is unavailable."""
     cart=get_cart(db,user.id)
     rows=db.execute(select(CartItem,Product,Store).join(Product,Product.id==CartItem.product_id).join(Store,Store.id==Product.store_id).where(CartItem.cart_id==cart.id)).all()
-    groups={};total=0;currency=None
+    groups={};total=0;currency=None;now=utcnow()
     for ci,p,st in rows:
         if p.status!="published" or st.status!="approved" or not st.is_public:raise HTTPException(409,"یکی از محصولات سبد دیگر در دسترس نیست")
         if currency and currency!=p.currency:raise HTTPException(409,"خرید هم‌زمان چند ارز در یک پرداخت پشتیبانی نمی‌شود")
         currency=p.currency
         if p.product_type=="physical" and ci.quantity>p.stock_qty:raise HTTPException(409,"موجودی یکی از محصولات کافی نیست")
-        unit=p.price_minor-p.discount_minor;line=unit*ci.quantity;total+=line
+        disc=effective_discount(p,now);unit=p.price_minor-disc;line=unit*ci.quantity;total+=line
         g=groups.setdefault(st.id,{"store_id":st.id,"store_name":st.name,"items":[],"subtotal_minor":0})
-        g["items"].append({"product_id":p.id,"name":p.name,"quantity":ci.quantity,"unit_price_minor":p.price_minor,"discount_minor":p.discount_minor,"line_total_minor":line})
+        g["items"].append({"product_id":p.id,"name":p.name,"quantity":ci.quantity,"unit_price_minor":p.price_minor,"discount_minor":disc,"line_total_minor":line})
         g["subtotal_minor"]+=line
-    return {"currency":currency or "IRR","total_minor":total,"vendor_orders_preview":list(groups.values()),"payment_available":False,"note":"این پیش‌نمایش سفارش نهایی نیست؛ تا پیکربندی درگاه واقعی، پرداخت و ثبت سفارش انجام نمی‌شود."}
+    return {"currency":currency or "IRR","total_minor":total,"vendor_orders_preview":list(groups.values()),"payment_available":payment_status()["enabled"],"note":"این پیش‌نمایش سفارش نهایی نیست؛ سفارش فقط با ادامه به پرداخت ثبت می‌شود."}
 
 # Owner-only operations: module access alone and admin role never grant financial authority.
 @router.post("/admin/store-categories",status_code=201)
@@ -488,12 +520,12 @@ def categories(db:Session=Depends(get_db),_=mod):
 
 @router.get("/admin/overview")
 def admin_overview(owner:User=Depends(require_owner),db:Session=Depends(get_db)):
-    return {"stores":db.scalar(select(func.count(Store.id))) or 0,"pending_stores":db.scalar(select(func.count(Store.id)).where(Store.status=="pending_review")) or 0,"products":db.scalar(select(func.count(Product.id))) or 0,"published_products":db.scalar(select(func.count(Product.id)).where(Product.status=="published")) or 0,"orders":db.scalar(select(func.count(VendorOrder.id))) or 0,"pending_payouts":db.scalar(select(func.count(PayoutRequest.id)).where(PayoutRequest.status.in_(["requested","pending_review"]))) or 0,"checkout_enabled":False}
+    return {"stores":db.scalar(select(func.count(Store.id))) or 0,"pending_stores":db.scalar(select(func.count(Store.id)).where(Store.status=="pending_review")) or 0,"products":db.scalar(select(func.count(Product.id))) or 0,"published_products":db.scalar(select(func.count(Product.id)).where(Product.status=="published")) or 0,"orders":db.scalar(select(func.count(VendorOrder.id)).where(VendorOrder.payment_status=="paid")) or 0,"pending_payouts":db.scalar(select(func.count(PayoutRequest.id)).where(PayoutRequest.status.in_(["requested","pending_review"]))) or 0,"checkout_enabled":payment_status()["enabled"]}
 
 @router.get("/admin/vendors")
 def admin_vendors(owner:User=Depends(require_owner),db:Session=Depends(get_db)):
     rows=db.execute(select(VendorProfile,User).join(User,User.id==VendorProfile.user_id).order_by(VendorProfile.created_at.desc())).all()
-    return [{"user_id":p.user_id,"name":u.name,"email":u.email,"status":p.status,"application_note":p.application_note,"permissions":{k:getattr(p,k) for k in ("can_create_store","can_publish_products","can_manage_orders","can_view_finances","can_request_payout")},"max_stores":p.max_stores} for p,u in rows]
+    return [{"user_id":p.user_id,"name":u.name,"email":u.email,"status":p.status,"application_note":p.application_note,"permissions":{k:getattr(p,k) for k in ("can_create_store","can_publish_products","can_manage_orders","can_view_finances","can_request_payout")},"max_stores":p.max_stores,"product_publish_limit":p.product_publish_limit,"auto_publish":p.auto_publish,"created_at":p.created_at.isoformat()} for p,u in rows]
 
 @router.put("/admin/vendors/{user_id}")
 def admin_grant_vendor(user_id:int,body:VendorGrant,owner:User=Depends(require_owner),db:Session=Depends(get_db),request:Request=None):
@@ -685,7 +717,7 @@ def refund_decision(refund_id:int,body:RefundDecisionIn,owner:User=Depends(requi
 def update_shipping(order_id:int,body:ShippingIn,user:User=Depends(require_vendor("can_manage_orders")),db:Session=Depends(get_db),request:Request=None):
     o=db.scalar(select(VendorOrder).where(VendorOrder.id==order_id,VendorOrder.vendor_id==user.id).with_for_update())
     if not o:raise HTTPException(404,"سفارش یافت نشد")
-    if o.payment_status!="paid":raise HTTPException(409,"سفارش پرداخت‌نشده قابل ارسال نیست")
+    if o.payment_status!="paid" or o.status not in ("paid","processing","shipped"):raise HTTPException(409,"این سفارش در وضعیت قابل ارسال نیست")
     row=db.scalar(select(ShippingRecord).where(ShippingRecord.order_id==o.id))
     if not row:row=ShippingRecord(order_id=o.id);db.add(row)
     row.carrier=body.carrier;row.tracking_code=body.tracking_code;row.status=body.status
@@ -694,3 +726,9 @@ def update_shipping(order_id:int,body:ShippingIn,user:User=Depends(require_vendo
     notify(db,o.customer_id,"وضعیت ارسال سفارش تغییر کرد",o.order_number+" · "+body.status)
     audit(db,user,"marketplace.shipping.update",str(o.id),{"carrier":body.carrier,"tracking_code":body.tracking_code,"status":body.status},request);db.commit();return {"status":row.status}
 
+from .commerce import router as _commerce_router  # noqa: E402
+router.include_router(_commerce_router)
+from .wallet import router as _wallet_router  # noqa: E402
+router.include_router(_wallet_router)
+from .reviews import router as _reviews_router  # noqa: E402
+router.include_router(_reviews_router)

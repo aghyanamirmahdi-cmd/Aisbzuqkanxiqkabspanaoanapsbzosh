@@ -16,6 +16,7 @@ class VendorProfile(Base):
     can_manage_orders: Mapped[bool] = mapped_column(Boolean, default=False)
     can_view_finances: Mapped[bool] = mapped_column(Boolean, default=False)
     can_request_payout: Mapped[bool] = mapped_column(Boolean, default=False)
+    auto_publish: Mapped[bool] = mapped_column(Boolean, default=False)  # محصولات فروشندهٔ مورد اعتماد بدون بررسی دستی منتشر می‌شوند
     max_stores: Mapped[int] = mapped_column(Integer, default=1)
     product_publish_limit: Mapped[int] = mapped_column(Integer, default=0)
     reviewed_by: Mapped[int | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"))
@@ -81,9 +82,17 @@ class Product(Base):
     currency: Mapped[str] = mapped_column(String(8), default="IRR")
     stock_qty: Mapped[int] = mapped_column(Integer, default=0)
     sku: Mapped[str] = mapped_column(String(80), default="")
+    delivery_info: Mapped[str] = mapped_column(Text, default="")  # خصوصی: فقط پس از پرداخت موفق به خریدار نمایش داده می‌شود
     product_type: Mapped[str] = mapped_column(String(16), default="physical")
     status: Mapped[str] = mapped_column(String(24), default="draft", index=True)
     is_featured: Mapped[bool] = mapped_column(Boolean, default=False)
+    # تخفیف زمان‌دار (فلش‌سیل): فقط بین sale_starts_at و sale_ends_at فعال است؛ منطق در pricing.py
+    sale_discount_minor: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
+    sale_starts_at: Mapped[datetime | None] = mapped_column(DateTime)
+    sale_ends_at: Mapped[datetime | None] = mapped_column(DateTime, index=True)
+    # خلاصهٔ امتیاز (فقط از نظرات منتشرشده؛ با recompute_rating در reviews.py به‌روز می‌شود)
+    rating_count: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
+    rating_sum: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
     created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
     updated_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow, onupdate=utcnow)
     __table_args__ = (UniqueConstraint("store_id", "slug", name="uq_mp_product_store_slug"),
@@ -99,6 +108,27 @@ class ProductImage(Base):
     product_id: Mapped[int] = mapped_column(ForeignKey("mp_products.id", ondelete="CASCADE"), index=True)
     file_key: Mapped[str] = mapped_column(String(500))
     sort_order: Mapped[int] = mapped_column(Integer, default=0)
+
+
+class ProductReview(Base):
+    """نظر و امتیاز خریدار. هر کاربر برای هر محصول فقط یک نظر دارد و فقط خریدار واقعی می‌تواند ثبت کند."""
+    __tablename__ = "mp_product_reviews"
+    __table_args__ = (UniqueConstraint("product_id", "user_id", name="uq_mp_review_product_user"),
+                      CheckConstraint("rating >= 1 AND rating <= 5", name="ck_mp_review_rating"),
+                      Index("ix_mp_review_product_status", "product_id", "status"))
+    id: Mapped[int] = mapped_column(primary_key=True)
+    product_id: Mapped[int] = mapped_column(ForeignKey("mp_products.id", ondelete="CASCADE"), index=True)
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), index=True)
+    order_id: Mapped[int | None] = mapped_column(ForeignKey("mp_vendor_orders.id", ondelete="SET NULL"))  # سفارشی که خرید را تأیید کرده
+    rating: Mapped[int] = mapped_column(Integer)
+    body: Mapped[str] = mapped_column(String(2000), default="")
+    status: Mapped[str] = mapped_column(String(16), default="published", index=True)  # published | hidden
+    moderation_reason: Mapped[str] = mapped_column(String(300), default="")
+    vendor_reply: Mapped[str] = mapped_column(String(1000), default="")
+    vendor_replied_at: Mapped[datetime | None] = mapped_column(DateTime)
+    vendor_replied_by: Mapped[int | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"))
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
+    updated_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow, onupdate=utcnow)
 
 
 class MarketplaceUpload(Base):
@@ -137,6 +167,8 @@ class Checkout(Base):
     status: Mapped[str] = mapped_column(String(24), default="pending_payment", index=True)
     payment_provider: Mapped[str] = mapped_column(String(32), default="none")
     provider_ref: Mapped[str] = mapped_column(String(160), default="")
+    expires_at: Mapped[datetime | None] = mapped_column(DateTime)
+    paid_at: Mapped[datetime | None] = mapped_column(DateTime)
     created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
 
 
@@ -152,6 +184,8 @@ class VendorOrder(Base):
     payment_status: Mapped[str] = mapped_column(String(20), default="pending")
     status: Mapped[str] = mapped_column(String(24), default="pending_payment", index=True)
     shipping_snapshot: Mapped[dict] = mapped_column(JSON, default=dict)
+    customer_note: Mapped[str] = mapped_column(String(500), default="")
+    paid_at: Mapped[datetime | None] = mapped_column(DateTime, index=True)
     created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
 
 
@@ -160,7 +194,11 @@ class OrderItem(Base):
     id: Mapped[int] = mapped_column(primary_key=True)
     order_id: Mapped[int] = mapped_column(ForeignKey("mp_vendor_orders.id", ondelete="RESTRICT"), index=True)
     product_id: Mapped[int] = mapped_column(ForeignKey("mp_products.id", ondelete="RESTRICT"))
+    store_id: Mapped[int | None] = mapped_column(ForeignKey("mp_stores.id", ondelete="SET NULL"), index=True)
+    store_name: Mapped[str] = mapped_column(String(160), default="")
     product_name: Mapped[str] = mapped_column(String(180))
+    product_type: Mapped[str] = mapped_column(String(16), default="physical")
+    delivery_info: Mapped[str] = mapped_column(Text, default="")
     quantity: Mapped[int] = mapped_column(Integer)
     unit_price_minor: Mapped[int] = mapped_column(Integer)
     discount_minor: Mapped[int] = mapped_column(Integer, default=0)
@@ -175,7 +213,8 @@ class MarketplacePayment(Base):
     id: Mapped[int] = mapped_column(primary_key=True)
     checkout_id: Mapped[int] = mapped_column(ForeignKey("mp_checkouts.id", ondelete="RESTRICT"), unique=True, index=True)
     provider: Mapped[str] = mapped_column(String(32))
-    provider_ref: Mapped[str] = mapped_column(String(160), default="")
+    provider_ref: Mapped[str] = mapped_column(String(160), default="", index=True)  # Authority درگاه
+    provider_txn_ref: Mapped[str] = mapped_column(String(160), default="")  # شناسهٔ تراکنش بانکی پس از تأیید
     amount_minor: Mapped[int] = mapped_column(Integer)
     currency: Mapped[str] = mapped_column(String(8))
     status: Mapped[str] = mapped_column(String(20), default="pending")
@@ -271,3 +310,35 @@ class ShippingRecord(Base):
     shipped_at: Mapped[datetime | None] = mapped_column(DateTime)
     delivered_at: Mapped[datetime | None] = mapped_column(DateTime)
     updated_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow, onupdate=utcnow)
+
+
+class WalletEntry(Base):
+    """دفترکل کیف پول کاربر (append-only). موجودی = جمع مبالغ؛ reference یکتا از ثبت تکراری جلوگیری می‌کند."""
+    __tablename__ = "mp_wallet_entries"
+    __table_args__ = (UniqueConstraint("reference", name="uq_mp_wallet_reference"),)
+    id: Mapped[int] = mapped_column(primary_key=True)
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="RESTRICT"), index=True)
+    amount_minor: Mapped[int] = mapped_column(Integer)  # علامت‌دار (ریال)
+    entry_type: Mapped[str] = mapped_column(String(24))  # topup | purchase | adjustment
+    reference: Mapped[str] = mapped_column(String(120))
+    description: Mapped[str] = mapped_column(String(300), default="")
+    created_by: Mapped[int | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"))
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
+
+
+class WalletTopup(Base):
+    """درخواست شارژ کارت‌به‌کارت؛ فقط پس از تأیید دستی مدیر به کیف پول اضافه می‌شود."""
+    __tablename__ = "mp_wallet_topups"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="RESTRICT"), index=True)
+    amount_minor: Mapped[int] = mapped_column(Integer)
+    tracking_ref: Mapped[str] = mapped_column(String(80), default="")
+    payer_last4: Mapped[str] = mapped_column(String(4), default="")
+    paid_at_text: Mapped[str] = mapped_column(String(80), default="")
+    note: Mapped[str] = mapped_column(String(500), default="")
+    status: Mapped[str] = mapped_column(String(16), default="requested", index=True)  # requested|approved|rejected|cancelled
+    approved_amount_minor: Mapped[int] = mapped_column(Integer, default=0)
+    reason: Mapped[str] = mapped_column(String(500), default="")
+    reviewed_by: Mapped[int | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"))
+    reviewed_at: Mapped[datetime | None] = mapped_column(DateTime)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)

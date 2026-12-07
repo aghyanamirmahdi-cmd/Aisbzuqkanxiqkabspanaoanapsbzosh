@@ -9,6 +9,7 @@ from sqlalchemy.orm import Session
 
 from app.core.audit import audit, ip_of
 from app.core.db import get_db, utcnow
+from app.files.storage import get_storage
 from app.core.security import hash_password, rate_limit, verify_password
 from app.users.models import User
 
@@ -18,6 +19,7 @@ from .models import (M_ACTIVE, M_BANNED, M_KICKED, M_LEFT, M_PENDING, R_ADMIN, R
                      SSEvent, SSInvite, SSMember, SSMessage, SSReport, SSRoom, SSRoomFile, SSSavedRoom,
                      SSStudyLog, SSTimer, SSUserLimit)
 from .perms import ADMIN_GRANTABLE, ROLE_RANK, can, can_join_directly, clamp_role_from_invite
+from .retention import maybe_sweep
 from .sessions import member_gone, room_ended
 
 router = APIRouter(tags=["study_space"])
@@ -55,11 +57,15 @@ class RoomPatch(BaseModel):
     timer_enabled: Optional[bool] = None
 
 
+def cover_url(r: SSRoom) -> str | None:
+    return f"/api/m/study-space/rooms/{r.id}/cover?v={r.cover_v}" if r.cover_v else None
+
+
 def _card(r: SSRoom, owner_name: str, n: int, on: int, my_role: str | None) -> dict:
     return {"id": r.id, "title": r.title, "description": r.description[:200], "category": r.category,
             "visibility": r.visibility, "join_policy": r.join_policy, "members": n, "online": on,
             "max_members": r.max_members, "has_password": bool(r.password_hash), "owner": owner_name,
-            "my_role": my_role, "created_at": iso(r.created_at)}
+            "my_role": my_role, "created_at": iso(r.created_at), "cover": cover_url(r)}
 
 
 def _detail(db: Session, r: SSRoom, mem: SSMember) -> dict:
@@ -82,8 +88,10 @@ def _detail(db: Session, r: SSRoom, mem: SSMember) -> dict:
 @router.get("/rooms")
 def list_rooms(q: str = "", category: str = "", visibility: str = "", mine: bool = False, saved: bool = False,
                has_space: bool = False, live: bool = False, min_members: int = 0, max_members: int = 0,
-               limit: int = 30, offset: int = 0, user: User = Depends(ss_user), db: Session = Depends(get_db)):
+               limit: int = 30, offset: int = 0, sort: str = "recent", user: User = Depends(ss_user),
+               db: Session = Depends(get_db)):
     c = cfg(db)
+    maybe_sweep(db)
     cnt = (select(SSMember.room_id.label("rid"), func.count().label("n"),
                   func.sum(case((SSMember.last_seen > online_cutoff(), 1), else_=0)).label("on"))
            .where(SSMember.status == M_ACTIVE).group_by(SSMember.room_id).subquery())
@@ -115,12 +123,14 @@ def list_rooms(q: str = "", category: str = "", visibility: str = "", mine: bool
         st = st.where(n >= min_members)
     if max_members > 0:
         st = st.where(n <= max_members)
-    rows = db.execute(st.order_by(SSRoom.last_active_at.desc()).limit(max(1, min(limit, 50)))
-                      .offset(max(0, offset))).all()
+    total = db.scalar(st.with_only_columns(func.count(SSRoom.id)).order_by(None)) or 0
+    order = {"members": (n.desc(), SSRoom.last_active_at.desc()), "new": (SSRoom.id.desc(),)}.get(
+        sort, (SSRoom.last_active_at.desc(),))
+    rows = db.execute(st.order_by(*order).limit(max(1, min(limit, 50))).offset(max(0, offset))).all()
     roles = {m.room_id: m.role for m in db.scalars(select(SSMember).where(
         SSMember.user_id == user.id, SSMember.status == M_ACTIVE,
         SSMember.room_id.in_([r[0].id for r in rows] or [0])))}
-    return {"rooms": [_card(r, name, int(cn), int(co), roles.get(r.id)) for r, name, cn, co in rows]}
+    return {"rooms": [_card(r, name, int(cn), int(co), roles.get(r.id)) for r, name, cn, co in rows], "total": int(total)}
 
 
 # ---------- ساخت ----------
@@ -170,7 +180,8 @@ def room_detail(rid: int, user: User = Depends(ss_user), db: Session = Depends(g
             "id": room.id, "title": room.title, "description": room.description, "category": room.category,
             "members": member_count(db, rid), "max_members": room.max_members,
             "has_password": bool(room.password_hash), "join_policy": room.join_policy,
-            "owner": owner.name if owner else "", "my_status": mem.status if mem else None}}
+            "owner": owner.name if owner else "", "my_status": mem.status if mem else None,
+            "cover": cover_url(room)}}
     raise HTTPException(404, "یافت نشد")
 
 
@@ -548,17 +559,29 @@ class DeleteIn(BaseModel):
     confirm_title: str
 
 
-@router.post("/rooms/{rid}/delete")
-def delete_room(rid: int, body: DeleteIn, request: Request, user: User = Depends(ss_user), db: Session = Depends(get_db)):
-    room, me = need(db, user, rid, "room.delete", allow_closed=True)
-    if body.confirm_title.strip() != room.title:
-        raise HTTPException(422, "تأییدیه حذف مطابقت ندارد")
+def purge_room(db: Session, room: SSRoom) -> None:
+    """حذف کامل اتاق (مشترک بین حذف توسط مالک و ادمین): بستن جلسه‌ها، پاک‌کردن عکس‌های لحظه‌ای و کاور،
+    نگه‌داشتن سابقه‌ی مطالعه با room_id تهی؛ commit با فراخواننده است."""
+    rid = room.id
     room_ended(db, room)       # بستن جلسه‌ها (ثبت دقیقه‌ها) و پاک‌کردن عکس‌های لحظه‌ای پیش از حذف
     # سابقه‌ی مطالعه برای گزارش‌ها نگه داشته می‌شود (room_id تهی)؛ بقیه‌ی داده‌ی اتاق حذف می‌شود
     db.execute(update(SSStudyLog).where(SSStudyLog.room_id == rid).values(room_id=None))
     for M in (SSEvent, SSMessage, SSReport, SSRoomFile, SSTimer, SSInvite, SSSavedRoom, SSMember):
         db.execute(delete(M).where(M.room_id == rid))
+    if room.cover_v:
+        try:
+            get_storage().delete(f"ss/cover/{rid}")
+        except Exception:
+            pass
     db.delete(room)
+
+
+@router.post("/rooms/{rid}/delete")
+def delete_room(rid: int, body: DeleteIn, request: Request, user: User = Depends(ss_user), db: Session = Depends(get_db)):
+    room, me = need(db, user, rid, "room.delete", allow_closed=True)
+    if body.confirm_title.strip() != room.title:
+        raise HTTPException(422, "تأییدیه حذف مطابقت ندارد")
+    purge_room(db, room)
     audit(db, user, "study_space.room.delete", f"room:{rid}", {"title": room.title}, request)
     db.commit()
     return {"ok": True}
