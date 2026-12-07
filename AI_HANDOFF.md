@@ -482,3 +482,12 @@ See docs/GAMES_STAGE1_REPORT.md. Next planned: Stage 2 = Memory Cards + Snake en
 - No new tables/migrations: state lives in `settings` key `backup_state` (excluded from the archive). New models are picked up automatically via `Base.metadata`.
 - Not verified here: the full pytest suite (dependencies were not installable offline); only `codec.py` was executed. Run `pytest tests/test_backup.py` first.
 - Docs: `docs/BACKUP.md`.
+
+## Games — Stage 16: «حافظهٔ تصویری» (memory_images) — 2026-12-07
+
+- موتور جدید `app/modules/impl/games/engines/memory_images.py` (key `memory_images`, slug `memory-image-match`) در رجیستری موجود ثبت شد؛ مثل سایر بازی‌ها draft/غیرفعال seed می‌شود و فقط با publish/activate/grant مالک دیده می‌شود.
+- تصاویر: جدول جدید `game_assets` (migration `0019`)، بایت‌ها در `get_storage()` مشترک. ۸ جایگاه؛ جایگاه بدون تصویر سفارشی از `games/defaults/memory_images/NN.webp` استفاده می‌کند (جایگزین‌شدنی از پنل مالک: مدیریت ← مرکز بازی‌ها ← «تصاویر بازی»).
+- اعتبارسنجی تصویر در `games/assets.py` (signature واقعی JPEG/PNG/WebP، حداکثر ۳MB، ابعاد ۶۴–۴۰۹۶، بدون Pillow). کاهش حجم/thumbnail سمت مرورگر ادمین (canvas → WebP) انجام می‌شود.
+- iframe بازی sandboxed و بدون کوکی است؛ تصاویر با URL امضاشدهٔ HMAC وابسته به Session فعال (`/runtime-asset/{session}/{slot}?t=`) تحویل می‌شوند. فقط موتورهای با `asset_slots>0` در CSP خود `img-src 'self'` دارند.
+- نتیجه: فقط `{flips:[...]}` یک‌بار ارسال می‌شود؛ سرور دسته را از شناسه/زمان شروع Session بازسازی و بازپخش می‌کند. امتیاز = max(100, 1000 − 50×اشتباه).
+- تست‌ها: `tests/test_games_memory_images.py` (+ `tests/js_memory_images_harness.js`).

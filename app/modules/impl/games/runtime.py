@@ -66,6 +66,8 @@ html[data-paused] body::after{content:'متوقف شد';position:fixed;inset:0;d
 
 def render_runtime(engine: GameEngine, config: dict) -> HTMLResponse:
     nonce = secrets.token_urlsafe(18)
+    # فقط بازی‌های دارای تصویر سفارشی اجازهٔ بارگذاری تصویر از همین سرور (آدرس امضاشده) را دارند.
+    img_src = "img-src data: 'self'" if engine.asset_slots else "img-src data:"
     cfg = html.escape(json.dumps(config, ensure_ascii=False, separators=(",", ":")), quote=True)
     page = f"""<!doctype html><html lang="fa" dir="rtl"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
@@ -75,7 +77,7 @@ def render_runtime(engine: GameEngine, config: dict) -> HTMLResponse:
 <script nonce="{nonce}">{engine.runtime_script}</script></body></html>"""
     return HTMLResponse(page, headers={
         "Content-Security-Policy": (f"default-src 'none'; script-src 'nonce-{nonce}'; style-src 'nonce-{nonce}'; "
-                                    "img-src data:; connect-src 'none'; frame-ancestors 'self'; "
+                                    f"{img_src}; connect-src 'none'; frame-ancestors 'self'; "
                                     "base-uri 'none'; form-action 'none'"),
         "X-Frame-Options": "SAMEORIGIN", "Referrer-Policy": "no-referrer",
         "Cache-Control": "no-store", "Permissions-Policy": "camera=(), microphone=(), geolocation=()",

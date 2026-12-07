@@ -113,7 +113,9 @@ def public_game(db: Session, game: Game, stats=None, favorite=False) -> dict:
 
 
 def admin_game(db: Session, game: Game) -> dict:
-    return {
+    engine = get_engine(game.entry_point)
+    return {"asset_slots": engine.asset_slots if engine else 0,
+        "config_kind": engine.key if engine and engine.normalize_config else "",
         "id": game.id, "slug": game.slug, "name": game.name,
         "description": game.description, "instructions": game.instructions,
         "category": category_name(db, game), "thumbnail_url": game.thumbnail_url,

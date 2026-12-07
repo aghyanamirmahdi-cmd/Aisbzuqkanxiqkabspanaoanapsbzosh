@@ -447,6 +447,113 @@ const V = {
         guard(() => loadUserPage(1))();
         refreshGrants().catch(e => grantsList.replaceChildren(empty('alert', 'دریافت مجوزها ناموفق بود', e.message)));
       }
+      async function assetsGame(game) {
+        const modal = openModal('تصاویر بازی «' + game.name + '»',
+          h('p', { class: 'mut' }, 'هر جایگاه مستقل است. فرمت JPEG/PNG/WebP، حداکثر ۳ مگابایت، ابعاد ۶۴ تا ۴۰۹۶ پیکسل. تصویر بزرگ پیش از ارسال در مرورگر بهینه می‌شود. جایگاه بدون تصویر سفارشی از تصویر پیش‌فرض استفاده می‌کند.'));
+        const grid = h('div', { class: 'grid', style: 'grid-template-columns:repeat(auto-fill,minmax(130px,1fr));gap:12px' });
+        // کاهش حجم سمت مرورگر (بدون وابستگی سرور): بزرگ‌ترین ضلع حداکثر ۹۰۰ پیکسل، خروجی WebP
+        async function optimise(file) {
+          if (!/^image\/(jpeg|png|webp)$/.test(file.type)) return file;
+          try {
+            const bmp = await createImageBitmap(file), k = Math.min(1, 900 / Math.max(bmp.width, bmp.height));
+            if (k === 1 && file.size <= 400 * 1024) return file;
+            const c = document.createElement('canvas'); c.width = Math.max(64, Math.round(bmp.width * k)); c.height = Math.max(64, Math.round(bmp.height * k));
+            c.getContext('2d').drawImage(bmp, 0, 0, c.width, c.height);
+            const blob = await new Promise(r => c.toBlob(r, 'image/webp', 0.85));
+            return blob && blob.size < file.size ? new File([blob], 'image.webp', { type: 'image/webp' }) : file;
+          } catch (e) { return file; }
+        }
+        async function load() {
+          const data = await api('GET', API + '/admin/games/' + game.id + '/assets');
+          grid.replaceChildren(...data.assets.map(a => {
+            const picker = h('input', { type: 'file', accept: 'image/jpeg,image/png,image/webp', hidden: true,
+              onchange: guard(async e => {
+                const f = e.target.files[0]; if (!f) return;
+                const fd = new FormData(); fd.append('file', await optimise(f)); fd.append('label', (a.label || ''));
+                await api('PUT', API + '/admin/games/' + game.id + '/assets/' + a.slot, fd, true);
+                toast('تصویر ' + fa(a.slot + 1) + ' ذخیره شد'); await load();
+              }) });
+            const badgeLabel = a.source === 'custom' ? badge('سفارشی', 'ok') : a.source === 'default' ? badge('پیش‌فرض') : badge('خالی', 'warn');
+            return h('div', { class: 'card stack', style: 'padding:8px;text-align:center' },
+              h('div', { class: 'row' }, h('b', {}, 'تصویر ' + fa(a.slot + 1)), h('span', { class: 'grow' }), badgeLabel),
+              a.source === 'missing' ? h('div', { class: 'mut', style: 'aspect-ratio:1;display:grid;place-items:center;border:1px dashed var(--line);border-radius:10px' }, 'بدون تصویر')
+                : h('img', { src: a.preview_url, alt: 'پیش‌نمایش تصویر ' + (a.slot + 1), loading: 'lazy', style: 'width:100%;aspect-ratio:1;object-fit:cover;border-radius:10px' }),
+              picker,
+              h('button', { class: 'btn sec sm', type: 'button', onclick: () => picker.click() }, a.source === 'custom' ? 'جایگزینی' : 'بارگذاری'),
+              a.source === 'custom' ? h('button', { class: 'btn ghost sm', type: 'button', onclick: guard(async () => {
+                if (!await confirmBox('حذف تصویر سفارشی', 'تصویر پیش‌فرض این جایگاه برمی‌گردد. ادامه؟', 'حذف')) return;
+                await api('DELETE', API + '/admin/games/' + game.id + '/assets/' + a.slot); toast('تصویر سفارشی حذف شد'); await load();
+              }) }, 'بازگشت به پیش‌فرض') : null);
+          }));
+        }
+        modal.set(h('div', { class: 'stack' }, grid));
+        await load();
+      }
+      // «مول‌زنی»: تصویر + نام + امتیاز + وزن + فعال/غیرفعال برای هر هدف، و پارامترهای سختی. بدون تغییر کد قابل‌ویرایش است.
+      async function targetsGame(game) {
+        const modal = openModal('اهداف و تنظیمات بازی «' + game.name + '»',
+          h('p', { class: 'mut' }, 'هر هدف تصویر، نام، امتیاز و وزن ظهور مستقل دارد. تصویر بلافاصله ذخیره می‌شود؛ نام، امتیاز، وزن، وضعیت و سختی با «ذخیرهٔ تنظیمات» ثبت می‌شوند. هدف فعال بدون تصویر در بازی نمایش داده نمی‌شود. تغییرات روی دورهای تازه اعمال می‌شود.'));
+        const grid = h('div', { class: 'grid', style: 'grid-template-columns:repeat(auto-fill,minmax(170px,1fr));gap:12px' });
+        const diffBox = h('div', { class: 'grid two' });
+        async function optimise(file) {
+          if (!/^image\/(jpeg|png|webp)$/.test(file.type)) return file;
+          try {
+            const bmp = await createImageBitmap(file), k = Math.min(1, 900 / Math.max(bmp.width, bmp.height));
+            if (k === 1 && file.size <= 400 * 1024) return file;
+            const c = document.createElement('canvas'); c.width = Math.max(64, Math.round(bmp.width * k)); c.height = Math.max(64, Math.round(bmp.height * k));
+            c.getContext('2d').drawImage(bmp, 0, 0, c.width, c.height);
+            const blob = await new Promise(r => c.toBlob(r, 'image/webp', 0.85));
+            return blob && blob.size < file.size ? new File([blob], 'image.webp', { type: 'image/webp' }) : file;
+          } catch (e) { return file; }
+        }
+        let inputs = [], diffInputs = {};
+        const num = (v, min, max) => inp('number', { value: String(v), min: String(min), max: String(max), step: '1', inputmode: 'numeric' });
+        async function load() {
+          const [conf, imgs] = await Promise.all([api('GET', API + '/admin/games/' + game.id + '/config'), api('GET', API + '/admin/games/' + game.id + '/assets')]);
+          const L = conf.limits; inputs = [];
+          grid.replaceChildren(...conf.config.targets.map(t => {
+            const a = imgs.assets[t.slot];
+            const name = inp('text', { value: t.name, maxlength: String(L.name_len) });
+            const points = num(t.points, L.points[0], L.points[1]), weight = num(t.weight, L.weight[0], L.weight[1]);
+            const active = inp('checkbox'); active.checked = !!t.active;
+            inputs.push({ slot: t.slot, name, points, weight, active });
+            const picker = h('input', { type: 'file', accept: 'image/jpeg,image/png,image/webp', hidden: true,
+              onchange: guard(async e => {
+                const f = e.target.files[0]; if (!f) return;
+                const fd = new FormData(); fd.append('file', await optimise(f)); fd.append('label', name.value.trim());
+                await api('PUT', API + '/admin/games/' + game.id + '/assets/' + t.slot, fd, true);
+                toast('تصویر هدف ' + fa(t.slot + 1) + ' ذخیره شد'); await load();
+              }) });
+            const src = a.source === 'custom' ? badge('سفارشی', 'ok') : a.source === 'default' ? badge('پیش‌فرض') : badge('بدون تصویر', 'warn');
+            return h('div', { class: 'card stack', style: 'padding:8px;text-align:center' },
+              h('div', { class: 'row' }, h('b', {}, 'هدف ' + fa(t.slot + 1)), h('span', { class: 'grow' }), src),
+              a.source === 'missing' ? h('div', { class: 'mut', style: 'aspect-ratio:1;display:grid;place-items:center;border:1px dashed var(--line);border-radius:10px' }, 'بدون تصویر')
+                : h('img', { src: a.preview_url, alt: 'پیش‌نمایش هدف ' + (t.slot + 1), loading: 'lazy', style: 'width:100%;aspect-ratio:1;object-fit:cover;border-radius:10px' }),
+              picker,
+              h('div', { class: 'row wrap' },
+                h('button', { class: 'btn sec sm', type: 'button', onclick: () => picker.click() }, a.source === 'custom' ? 'جایگزینی تصویر' : 'بارگذاری تصویر'),
+                a.source === 'custom' ? h('button', { class: 'btn ghost sm', type: 'button', onclick: guard(async () => {
+                  if (!await confirmBox('حذف تصویر سفارشی', a.source === 'custom' && t.slot < 4 ? 'تصویر پیش‌فرض این هدف برمی‌گردد. ادامه؟' : 'این هدف بدون تصویر می‌شود و در بازی نمایش داده نخواهد شد. ادامه؟', 'حذف')) return;
+                  await api('DELETE', API + '/admin/games/' + game.id + '/assets/' + t.slot); toast('تصویر سفارشی حذف شد'); await load();
+                }) }, 'حذف تصویر') : null),
+              field('نام هدف', name), field('امتیاز هر ضربه', points), field('وزن ظهور (بیشتر = بیشتر ظاهر می‌شود)', weight),
+              h('div', { class: 'sw' }, active, h('label', { for: (active.id = 'act' + t.slot) }, 'فعال')));
+          }));
+          const dl = { spawn_interval_start_ms: 'فاصلهٔ ظهور در شروع (میلی‌ثانیه)', spawn_interval_end_ms: 'فاصلهٔ ظهور در پایان بازی (میلی‌ثانیه)',
+            visible_start_ms: 'مدت نمایش هدف در شروع (میلی‌ثانیه)', visible_end_ms: 'مدت نمایش هدف در پایان بازی (میلی‌ثانیه)', max_simultaneous: 'حداکثر هدف هم‌زمان' };
+          diffInputs = {};
+          diffBox.replaceChildren(...Object.keys(dl).map(k => { diffInputs[k] = num(conf.config.difficulty[k], L[k][0], L[k][1]); return field(dl[k], diffInputs[k]); }));
+        }
+        const saveBtn = h('button', { class: 'btn', type: 'button', onclick: guard(async () => {
+          const config = {
+            targets: inputs.map(i => ({ slot: i.slot, name: i.name.value.trim(), points: Number(i.points.value), weight: Number(i.weight.value), active: i.active.checked })),
+            difficulty: Object.fromEntries(Object.entries(diffInputs).map(([k, v]) => [k, Number(v.value)])),
+          };
+          await api('PUT', API + '/admin/games/' + game.id + '/config', { config }); toast('تنظیمات بازی ذخیره شد'); await load();
+        }) }, 'ذخیرهٔ تنظیمات');
+        modal.set(h('div', { class: 'stack' }, h('h4', {}, 'اهداف'), grid, h('h4', {}, 'سختی بازی'), diffBox, h('div', { class: 'row end' }, saveBtn)));
+        await load();
+      }
       function row(game) {
         const statusLabel = game.publication_status === 'published' ? 'منتشرشده' : game.publication_status === 'archived' ? 'بایگانی' : 'پیش‌نویس';
         return h('article', { class: 'card stack' },
@@ -460,6 +567,8 @@ const V = {
             h('button', { class: 'btn sec sm', type: 'button', onclick: guard(async () => { await api('POST', API + '/admin/games/' + game.id + (game.publication_status === 'published' ? '/unpublish' : '/publish')); toast('وضعیت انتشار تغییر کرد'); await refreshGames(); }) }, game.publication_status === 'published' ? 'لغو انتشار' : 'انتشار'),
             h('button', { class: 'btn sec sm', type: 'button', disabled: game.publication_status !== 'published', onclick: guard(async () => { await api('POST', API + '/admin/games/' + game.id + (game.is_active ? '/disable' : '/activate')); toast('وضعیت فعال‌سازی تغییر کرد'); await refreshGames(); }) }, game.is_active ? 'غیرفعال‌سازی' : 'فعال‌سازی'),
             h('button', { class: 'btn sec sm', type: 'button', onclick: () => accessGame(game) }, 'مدیریت دسترسی'),
+            game.config_kind === 'whack_a_mole' ? h('button', { class: 'btn sec sm', type: 'button', onclick: guard(() => targetsGame(game)) }, 'اهداف و تنظیمات') : null,
+            game.asset_slots && !game.config_kind ? h('button', { class: 'btn sec sm', type: 'button', onclick: guard(() => assetsGame(game)) }, 'تصاویر بازی') : null,
             h('button', { class: 'btn ghost sm', type: 'button', onclick: guard(async () => { await api('POST', API + '/admin/games/' + game.id + '/archive'); toast('بازی بایگانی شد'); await refreshGames(); }) }, 'بایگانی'),
             h('button', { class: 'btn dan sm', type: 'button', onclick: guard(async () => { if (!await confirmBox('حذف بازی', `«${game.name}» فقط در صورت نداشتن سابقه حذف می‌شود. ادامه؟`, 'حذف')) return; await api('DELETE', API + '/admin/games/' + game.id); toast('بازی حذف شد'); await refreshGames(); }) }, 'حذف امن')));
       }

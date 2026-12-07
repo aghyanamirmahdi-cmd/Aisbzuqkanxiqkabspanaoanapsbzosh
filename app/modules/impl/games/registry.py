@@ -45,6 +45,13 @@ class GameEngine:
     evaluate: Callable[[Any, dict | None, datetime, int], Evaluation] = field(default=None)  # type: ignore[assignment]
     # حداقل زمان فعال (میلی‌ثانیه) برای هر حرکت/واحد گزارش‌شده؛ ۰ یعنی بدون بررسی
     min_ms_per_move: int = 0
+    # تعداد جایگاه‌های تصویر قابل‌پیکربندی توسط مالک؛ ۰ یعنی بازی تصویر سفارشی ندارد (و CSP تصویر باز نمی‌شود)
+    asset_slots: int = 0
+    # (raw|None) -> dict ؛ اعتبارسنجی/نرمال‌سازی پیکربندی قابل‌ویرایش توسط مالک (مثل امتیاز هر هدف)؛ None یعنی بازی پیکربندی ندارد.
+    # در صورت نامعتبر بودن EngineError می‌دهد. مقدار None به معنی «پیکربندی پیش‌فرض» است.
+    normalize_config: Callable[[Any], dict] | None = None
+    # (db, game_id, config) -> None ؛ بررسی‌های وابسته به دیتابیس هنگام ذخیرهٔ پیکربندی (مثلاً وجود تصویر)؛ EngineError می‌دهد.
+    check_config: Callable[[Any, int, dict], None] | None = None
 
 
 _REGISTRY: dict[str, GameEngine] = {}

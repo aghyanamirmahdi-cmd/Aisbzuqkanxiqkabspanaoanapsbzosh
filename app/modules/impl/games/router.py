@@ -1,7 +1,9 @@
 from datetime import datetime, timedelta
 from typing import Literal
-from fastapi import APIRouter, Depends, HTTPException, Query, Request
-from fastapi.responses import HTMLResponse
+import hashlib
+import secrets
+from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, Request, UploadFile
+from fastapi.responses import HTMLResponse, Response
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 from sqlalchemy import func, or_, select
 from sqlalchemy.orm import Session
@@ -12,7 +14,9 @@ from app.core.security import rate_limit
 from app.modules.access import require_module
 from app.modules.models import Module
 from app.users.models import User
-from .models import Game, GameAccessGrant, GameFavorite, GameSession, GameStatistics
+from . import assets as game_assets
+from . import game_config
+from .models import Game, GameAccessGrant, GameAsset, GameFavorite, GameSession, GameStatistics
 from .registry import EngineError, all_engines, get_engine
 from .runtime import render_runtime
 from .service import (abandon_active_sessions, admin_game, category_name,
@@ -102,6 +106,10 @@ class GrantIn(BaseModel):
         return value
 
 
+# گزارش بازی‌های کم‌حجم زیر ۲۰۰۰ نویسه است؛ گزارش فشردهٔ ضربه‌های «مول‌زنی» (حتی با سخت‌ترین تنظیمات) زیر ۶۰۰۰ نویسه می‌ماند؛ سقف ۱۲۰۰۰ حاشیهٔ ایمن است.
+MAX_REPORT_CHARS = 12000
+
+
 class FinishIn(BaseModel):
     # فیلدهای اضافه (مثل score جعلی) عمداً نادیده گرفته می‌شوند؛ ارزیابی فقط در موتور سمت سرور است.
     model_config = ConfigDict(extra="ignore")
@@ -110,7 +118,7 @@ class FinishIn(BaseModel):
     @field_validator("report")
     @classmethod
     def small_report(cls, value):
-        if value is not None and len(str(value)) > 2000:
+        if value is not None and len(str(value)) > MAX_REPORT_CHARS:
             raise ValueError("گزارش بازی بیش‌ازحد بزرگ است")
         return value
 
@@ -412,7 +420,11 @@ def game_runtime(slug: str, session_id: int = Query(gt=0), user: User = Depends(
     engine = get_engine(game.entry_point)
     if engine is None:
         raise HTTPException(404, "نسخهٔ اجرایی بازی یافت نشد")
-    return render_runtime(engine, engine.runtime_config(session, utcnow()))
+    try:
+        config = engine.runtime_config(session, utcnow())
+    except EngineError as exc:
+        raise HTTPException(exc.status, exc.message)
+    return render_runtime(engine, config)
 
 
 # Owner API: مستقل از فعال بودن ماژول، برای مدیریت و آماده‌سازی آن در دسترس مالک است.
@@ -551,6 +563,7 @@ def admin_delete_game(game_id: int, request: Request, db: Session = Depends(get_
     if has_history or has_stats:
         raise HTTPException(409, "برای این بازی سابقه یا آمار وجود دارد؛ حذف امن نیست. بازی را غیرفعال یا بایگانی کنید")
     audit(db, owner, "games.delete", game.slug, request=request)
+    game_config.delete(db, game.id)
     db.delete(game); db.commit()
     return {"deleted": True, "id": game_id}
 
@@ -665,3 +678,192 @@ def admin_user_activity(user_id: int, limit: int = Query(100, ge=1, le=500),
              "started_at": s.started_at.isoformat(), "finished_at": s.finished_at.isoformat() if s.finished_at else None,
              "duration_seconds": s.duration_seconds, "score": s.score, "result": s.result}
             for s, g in rows]
+
+
+# ---------------------------------------------------------------------------
+# تصاویر قابل‌پیکربندی بازی‌ها (مثل ۸ تصویر «حافظهٔ تصویری»)
+# ---------------------------------------------------------------------------
+def _asset_game(db: Session, game_id: int) -> tuple[Game, int]:
+    game = db.get(Game, game_id)
+    if not game:
+        raise HTTPException(404, "بازی یافت نشد")
+    engine = get_engine(game.entry_point)
+    if engine is None or not engine.asset_slots:
+        raise HTTPException(409, "این بازی تصویر قابل‌پیکربندی ندارد")
+    return game, engine.asset_slots
+
+
+def _check_slot(slot: int, slots: int) -> None:
+    if not 0 <= slot < slots:
+        raise HTTPException(404, "جایگاه تصویر نامعتبر است")
+
+
+def _asset_bytes(game: Game, slot: int, row: GameAsset | None) -> tuple[bytes, str] | None:
+    from app.files.storage import get_storage
+    if row is not None:
+        try:
+            data = get_storage().get(row.file_key)
+        except FileNotFoundError:
+            data = None
+        if data is not None:
+            if row.sha256 and hashlib.sha256(data).hexdigest() != row.sha256:
+                raise HTTPException(500, "صحت تصویر ذخیره‌شده تأیید نشد")
+            return data, row.content_type
+    return game_assets.default_bytes(game.entry_point, slot)
+
+
+def _asset_row(db: Session, game_id: int, slot: int) -> GameAsset | None:
+    return db.scalar(select(GameAsset).where(GameAsset.game_id == game_id, GameAsset.slot == slot))
+
+
+def _asset_info(game: Game, slot: int, row: GameAsset | None) -> dict:
+    default = game_assets.default_path(game.entry_point, slot)
+    version = int(row.updated_at.timestamp()) if row else 0
+    return {"slot": slot, "source": "custom" if row else ("default" if default else "missing"),
+            "label": row.label if row else "", "content_type": row.content_type if row else None,
+            "size": row.size if row else (default.stat().st_size if default else 0),
+            "width": row.width if row else None, "height": row.height if row else None,
+            "preview_url": f"{API_PREFIX}/admin/games/{game.id}/assets/{slot}/preview?v={version}"}
+
+
+API_PREFIX = "/api/m/games"
+
+
+@router.get("/admin/games/{game_id}/assets")
+def admin_list_assets(game_id: int, db: Session = Depends(get_db), owner: User = Depends(require_owner)):
+    game, slots = _asset_game(db, game_id)
+    rows = {r.slot: r for r in db.scalars(select(GameAsset).where(GameAsset.game_id == game.id)).all()}
+    return {"slots": slots, "max_bytes": game_assets.MAX_IMAGE_BYTES,
+            "assets": [_asset_info(game, i, rows.get(i)) for i in range(slots)]}
+
+
+@router.get("/admin/games/{game_id}/assets/{slot}/preview")
+def admin_asset_preview(game_id: int, slot: int, db: Session = Depends(get_db), owner: User = Depends(require_owner)):
+    game, slots = _asset_game(db, game_id)
+    _check_slot(slot, slots)
+    found = _asset_bytes(game, slot, _asset_row(db, game.id, slot))
+    if not found:
+        raise HTTPException(404, "تصویری برای این جایگاه ثبت نشده است")
+    return Response(found[0], media_type=found[1], headers={"Cache-Control": "private, no-store", "X-Content-Type-Options": "nosniff"})
+
+
+@router.put("/admin/games/{game_id}/assets/{slot}")
+async def admin_put_asset(game_id: int, slot: int, request: Request, file: UploadFile = File(...),
+                          label: str = Form("", max_length=120), db: Session = Depends(get_db),
+                          owner: User = Depends(require_owner)):
+    from app.files.storage import get_storage
+    _limit(owner, "asset-upload", 40)
+    game, slots = _asset_game(db, game_id)
+    _check_slot(slot, slots)
+    data = await file.read(game_assets.MAX_IMAGE_BYTES + 1)
+    try:
+        info = game_assets.inspect_image(data)
+    except game_assets.ImageError as exc:
+        raise HTTPException(exc.status, exc.message)
+    key = f"games/{game.id}/{slot}-{secrets.token_urlsafe(18)}.{info['ext']}"
+    storage = get_storage()
+    storage.put(key, data)
+    row = _asset_row(db, game.id, slot)
+    old_key = row.file_key if row else None
+    try:
+        if row is None:
+            row = GameAsset(game_id=game.id, slot=slot, file_key=key, content_type=info["content_type"],
+                            size=info["size"], width=info["width"], height=info["height"], sha256=info["sha256"])
+            db.add(row)
+        else:
+            row.file_key = key; row.content_type = info["content_type"]; row.size = info["size"]
+            row.width = info["width"]; row.height = info["height"]; row.sha256 = info["sha256"]
+        row.label = label.strip()
+        row.updated_at = utcnow()
+        audit(db, owner, "games.asset.put", game.slug, {"slot": slot, "size": info["size"], "type": info["content_type"]}, request)
+        db.commit()
+    except Exception:
+        db.rollback()
+        try: storage.delete(key)
+        except Exception: pass
+        raise
+    if old_key and old_key != key:
+        try: storage.delete(old_key)
+        except Exception: pass  # فایل یتیم بی‌خطر است؛ ردیف دیتابیس مرجع واحد است
+    db.refresh(row)
+    return _asset_info(game, slot, row)
+
+
+@router.delete("/admin/games/{game_id}/assets/{slot}")
+def admin_delete_asset(game_id: int, slot: int, request: Request, db: Session = Depends(get_db),
+                       owner: User = Depends(require_owner)):
+    from app.files.storage import get_storage
+    game, slots = _asset_game(db, game_id)
+    _check_slot(slot, slots)
+    row = _asset_row(db, game.id, slot)
+    if not row:
+        raise HTTPException(404, "برای این جایگاه تصویر سفارشی ثبت نشده است")
+    key = row.file_key
+    db.delete(row)
+    audit(db, owner, "games.asset.delete", game.slug, {"slot": slot}, request)
+    db.commit()
+    try: get_storage().delete(key)
+    except Exception: pass
+    return _asset_info(game, slot, None)
+
+
+# iframe بازی sandboxed و بدون کوکی است؛ مجوز دسترسی = توکن HMAC وابسته به Session فعال همان کاربر.
+@router.get("/runtime-asset/{session_id}/{slot}")
+def runtime_asset(session_id: int, slot: int, t: str = Query("", max_length=64), db: Session = Depends(get_db)):
+    if not game_assets.verify(session_id, slot, t):
+        raise HTTPException(404, "تصویر یافت نشد")
+    session = db.get(GameSession, session_id)
+    if not session or session.status not in ("started", "paused"):
+        raise HTTPException(404, "تصویر یافت نشد")
+    game = db.get(Game, session.game_id)
+    engine = get_engine(game.entry_point) if game else None
+    if engine is None or not 0 <= slot < engine.asset_slots:
+        raise HTTPException(404, "تصویر یافت نشد")
+    found = _asset_bytes(game, slot, _asset_row(db, game.id, slot))
+    if not found:
+        raise HTTPException(404, "تصویر یافت نشد")
+    return Response(found[0], media_type=found[1], headers={
+        "Cache-Control": "private, max-age=600", "X-Content-Type-Options": "nosniff",
+        "Referrer-Policy": "no-referrer"})
+
+
+# ---------------------------------------------------------------------------
+# پیکربندی قابل‌ویرایش بازی‌ها (مثل امتیاز/وزن هر هدف و پارامترهای سختی «مول‌زنی»)
+# ---------------------------------------------------------------------------
+def _config_game(db: Session, game_id: int):
+    game = db.get(Game, game_id)
+    if not game:
+        raise HTTPException(404, "بازی یافت نشد")
+    engine = get_engine(game.entry_point)
+    if engine is None or engine.normalize_config is None:
+        raise HTTPException(409, "این بازی پیکربندی قابل‌ویرایش ندارد")
+    return game, engine
+
+
+@router.get("/admin/games/{game_id}/config")
+def admin_get_config(game_id: int, db: Session = Depends(get_db), owner: User = Depends(require_owner)):
+    game, engine = _config_game(db, game_id)
+    from .engines import whack_a_mole as wam
+    return {"kind": engine.key, "config": game_config.load(db, game.id, engine.key),
+            "limits": {k: list(v) if isinstance(v, tuple) else v for k, v in wam.LIMITS.items()},
+            "duration_ms": wam.DURATION_MS, "slots": engine.asset_slots}
+
+
+@router.put("/admin/games/{game_id}/config")
+def admin_put_config(game_id: int, body: dict, request: Request, db: Session = Depends(get_db),
+                     owner: User = Depends(require_owner)):
+    _limit(owner, "config-put", 40)
+    game, engine = _config_game(db, game_id)
+    if len(str(body)) > 20000:
+        raise HTTPException(413, "پیکربندی بیش‌ازحد بزرگ است")
+    try:
+        cfg = engine.normalize_config(body.get("config"))
+        if engine.check_config:
+            engine.check_config(db, game.id, cfg)
+    except EngineError as exc:
+        raise HTTPException(exc.status, exc.message)
+    game_config.save(db, game.id, cfg)
+    audit(db, owner, "games.config.put", game.slug,
+          {"active": [t["slot"] for t in cfg["targets"] if t["active"]], "difficulty": cfg["difficulty"]}, request)
+    db.commit()
+    return {"kind": engine.key, "config": cfg}

@@ -124,7 +124,7 @@ export function mount(root) {
         status.textContent = 'در حال ثبت نتیجه…';
         const report = data.report && typeof data.report === 'object' ? data.report : null;
         try {
-          if (report && JSON.stringify(report).length > 2000) throw new Error('گزارش بازی نامعتبر است');
+          if (report && JSON.stringify(report).length > 12000) throw new Error('گزارش بازی نامعتبر است');
           const result = await api('POST', API + '/sessions/' + current.session.id + '/finish', report ? { report } : undefined);
           frame.hidden = true;
           const unit = result.score_unit ? ' ' + result.score_unit : '';
