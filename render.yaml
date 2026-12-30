@@ -1,0 +1,39 @@
+services:
+  - type: web
+    name: swmc-library
+    runtime: python
+    plan: free            # بدون دیسک؛ دیتابیس از گروه بکاپ برمی‌گردد
+    buildCommand: pip install -r requirements.txt
+    startCommand: python -m swmc.main
+    healthCheckPath: /
+    envVars:
+      - key: PYTHON_VERSION
+        value: 3.12.3
+      - key: BACKUP_INTERVAL_MIN
+        value: "5"
+      - key: STARTUP_DELAY
+        value: "120"
+      - key: BOT_TOKEN
+        sync: false
+      - key: ADMIN_IDS
+        sync: false
+      - key: API_ID
+        sync: false
+      - key: API_HASH
+        sync: false
+      - key: SESSION_STRING
+        sync: false
+      - key: ARCHIVE_PRIMARY_CHAT_ID
+        sync: false
+      - key: ARCHIVE_BACKUP_CHAT_ID
+        sync: false
+      - key: BACKUP_CHAT_ID
+        sync: false
+      - key: FREE_DAILY_LIMIT
+        value: "0"
+      - key: PAYMENT_NOTE
+        sync: false
+      - key: ARCHIVE_PHONE
+        sync: false
+      - key: ARCHIVE_2FA_PASSWORD
+        sync: false

@@ -1,0 +1,6 @@
+pyTelegramBotAPI>=4.31,<5
+python-dotenv>=1,<2
+telethon>=1.42,<2
+pdfplumber>=0.11,<1
+pypdfium2>=4.18
+Pillow>=10
