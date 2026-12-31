@@ -20,4 +20,5 @@ def ingest(conn, actor, folder_id, title, file_name, mime, size, key, chat_id, c
                      "VALUES(?,'primary',?,?,'saved')", (rid, chat_id, message_id))
         conn.execute("INSERT INTO ingestion_jobs(idempotency_key,resource_id,state) VALUES(?,?,'PENDING_ARCHIVE')",
                      (key, rid))
+    catalog.set_rights(conn, 0, rid, catalog.DEFAULT_RIGHTS)
     return rid

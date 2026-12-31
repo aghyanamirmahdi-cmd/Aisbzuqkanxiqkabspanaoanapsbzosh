@@ -73,7 +73,7 @@ def module():
     fake.types.InlineKeyboardButton = lambda text, callback_data, style=None: (text, callback_data)
 
     class Markup(list):
-        def __init__(self, row_width=1):
+        def __init__(self, row_width=1, **_):
             super().__init__()
 
         def add(self, *buttons):
@@ -82,4 +82,6 @@ def module():
         row = add
 
     fake.types.InlineKeyboardMarkup = Markup
+    fake.types.ReplyKeyboardMarkup = Markup
+    fake.types.KeyboardButton = lambda text: text
     return fake

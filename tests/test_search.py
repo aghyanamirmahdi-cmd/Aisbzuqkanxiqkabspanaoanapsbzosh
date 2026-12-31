@@ -50,8 +50,18 @@ class SearchTests(unittest.TestCase):
         catalog.move_resource(self.conn, 1, rid, sub)
         self.assertEqual(self.ids("قلب", folder=self.node, kind="pdf"), [rid])
         self.assertEqual(self.ids("قلب", folder=other), [])
-        self.assertEqual(self.ids("قلب", kind="video"), [])
+        self.assertEqual(self.ids("قلب", kind="audio"), [])
         self.assertIn(("✅ 📕 PDF", "k:"), ui.results(self.conn, "قلب", kind="pdf")[1])
+
+    def test_folder_shortcut_and_request_when_nothing_found(self):
+        self.add("جزوه")
+        title = self.conn.execute("SELECT title FROM nodes WHERE id=?", (self.node,)).fetchone()[0]
+        self.assertIn(f"f:{self.node}:0", [b[1] for b in ui.results(self.conn, title)[1]])
+        self.assertEqual([b[1] for b in ui.results(self.conn, "ناموجودِ کامل")[1]], ["rq"])
+        empty = catalog.add_folder(self.conn, 1, "خالی")
+        shown = [b[1] for b in ui.folder(self.conn)[1]]
+        self.assertIn(f"f:{self.node}:0", shown)
+        self.assertNotIn(f"f:{empty}:0", shown)
 
     def test_pages(self):
         for i in range(ui.PAGE + 1):

@@ -1,5 +1,6 @@
 """صفحه‌های ربات به‌صورت (متن، دکمه‌ها)؛ مستقل از کتابخانهٔ تلگرام تا قابل تست باشد."""
 from . import catalog, integrity, library, links, meta, premium, search
+from .search_norm import norm
 
 PAGE = 20
 RIGHTS = {"public_domain": "مالکیت عمومی", "open_license": "مجوز باز", "permission_granted": "اجازهٔ صاحب اثر",
@@ -12,13 +13,73 @@ def style(text, data):
     kind = data.split(":")[0]
     if data.endswith(":withdrawn") or data.endswith(":prohibited"):
         return "danger"
+    if text.startswith(("◀️", "⬅️", "🏠", "بعدی")):
+        return None
     if text.startswith(("✅", "⭐ ")) and kind in ("s", "k", "r") or data.endswith(":published"):
         return "success"  # انتخاب فعلی، انتشار، و فایل ویژه
     if kind == "d":
         return "success"
-    if kind in ("o", "in", "w") or text.startswith("📁"):
+    if kind in ("o", "in", "w", "f") or text.startswith("📁"):
         return "primary"  # پوشه‌ها و جست‌وجو
     return None
+
+
+ICONS = {"آناتومی": "🦴", "فیزیولوژی": "⚙️", "بیوشیمی": "🧪", "بافت شناسی": "🔬", "جنین شناسی": "👶", "ژنتیک": "🧬",
+         "میکروب شناسی": "🦠", "ویروس شناسی": "🦠", "انگل شناسی": "🪱", "قارچ شناسی": "🍄", "ایمنی شناسی": "🛡",
+         "پاتولوژی": "🧫", "فارماکولوژی": "💊", "آمار": "📊", "قلب": "🫀", "تنفس": "🫁", "گوارش": "🍽", "کلیه": "💧",
+         "غدد": "⚖️", "اعصاب": "🧠", "خون": "🩸", "داخلی": "🩺", "جراحی": "✂️", "کودکان": "🧒", "تولیدمثل": "🤰",
+         "روانپزشکی": "💭", "پوست": "✋", "چشم": "👁", "گوش و حلق و بینی": "👂", "رادیولوژی": "🩻",
+         "اخلاق پزشکی": "📜", "ورودی": "📥"}
+SHORT = 18  # نام بلندتر از این در یک ردیفِ کامل می‌نشیند تا بریده نشود
+
+
+def folder_label(title) -> str:
+    if title.startswith("دکتر "):
+        return f"👨‍🏫 {title}"
+    if title.startswith("دانشگاه "):
+        return f"🎓 {title}"
+    return f"{ICONS.get(' '.join(title.replace(chr(0x200c), ' ').split()), '📁')} {title}"
+
+
+def _group(text, data) -> tuple:
+    """(گروه، تعداد در ردیف). گروه None یعنی دکمه تنها می‌ماند."""
+    kind, *rest = data.split(":")
+    if text.startswith(("◀️", "▶️", "بعدی")):
+        return "nav", 3
+    if text.startswith(("⬅️", "🏠")):
+        return None, 1
+    if kind == "f" or (kind == "rv" and rest[:1] == ["mv"]) or kind == "v":
+        return "folder", 2
+    if kind == "k":
+        return "kind", 3
+    if kind in ("s", "adm") or (kind == "rv" and rest[:1] == ["set"]):
+        return kind, 2
+    if kind == "p":
+        return "publish", 2
+    if kind in ("fav", "inf", "rep"):
+        return "file", 2
+    if kind in ("g", "c", "mta"):
+        return "tools", 2
+    return None, 1
+
+
+def layout(buttons) -> list:
+    """دکمه‌های تخت را ردیف‌بندی می‌کند؛ ردیفِ آماده (list) دست نمی‌خورد."""
+    rows, open_group = [], None
+    for item in buttons:
+        if isinstance(item, list):
+            rows.append(list(item))
+            open_group = None
+            continue
+        group, width = _group(*item)
+        if len(item[0]) > SHORT and group in ("folder", "file", "tools", "adm"):
+            group = None
+        if group and group == open_group and len(rows[-1]) < width:
+            rows[-1].append(item)
+        else:
+            rows.append([item])
+        open_group = group
+    return rows
 
 
 def file_button(conn, rid, title):
@@ -34,22 +95,52 @@ def folder(conn, node_id=None, page=0):
             return "این پوشه در دسترس نیست.", [("🏠 خانه", "f:0:0")]
     folders = conn.execute("SELECT id,title FROM nodes WHERE parent_id IS ? AND deleted_at IS NULL ORDER BY id",
                            (node_id,)).fetchall()
-    items = [(f"📁 {t}", f"f:{i}:0") for i, t in folders]
-    if node_id is not None:
-        items += [file_button(conn, i, t) for i, t in catalog.visible_resources(conn, node_id)]
+    # پوشهٔ خالی نشان داده نمی‌شود تا کاربر به بن‌بست نرسد
+    subfolders = [_folder_button(i, t, n) for i, t in folders if (n := _count(conn, i))]
+    files = [] if node_id is None else [file_button(conn, i, t) for i, t in catalog.visible_resources(conn, node_id)]
+    items = subfolders + files
     buttons = items[page * PAGE:(page + 1) * PAGE]
     key = node_id or 0
+    pages = max(1, (len(items) - 1) // PAGE + 1)
     if page > 0:
         buttons.append(("◀️ قبلی", f"f:{key}:{page - 1}"))
     if len(items) > (page + 1) * PAGE:
         buttons.append(("بعدی ▶️", f"f:{key}:{page + 1}"))
-    title = "📚 کتابخانه"
+    title = "📚 کتابخانهٔ پزشکی\nدرس مورد نظر را انتخاب کنید 👇"
     if node_id is not None:
-        title = conn.execute("SELECT title FROM nodes WHERE id=?", (node_id,)).fetchone()[0]
+        names = [conn.execute("SELECT title FROM nodes WHERE id=?", (i,)).fetchone()[0] for i, _ in path][::-1]
+        counts = [f"{len(subfolders)} پوشه"] * bool(subfolders) + [f"{len(files)} فایل"] * bool(files)
+        title = "📚 " + " › ".join(names) + ("\n" + " • ".join(counts) if counts else "")
+        if pages > 1:
+            title += f"\nصفحهٔ {page + 1} از {pages}"
         parent = path[1][0] if len(path) > 1 else 0
         buttons.append(("🔎 جست‌وجو در این پوشه", f"o:{node_id}"))
         buttons.append(("⬅️ بازگشت", f"f:{parent}:0"))
-    return (title if items else f"{title}\nهنوز چیزی اینجا نیست."), buttons
+    return (title if items else f"{title}\nهنوز فایلی منتشر نشده است."), buttons
+
+
+def _count(conn, node_id) -> int:
+    """تعداد فایل‌های قابل‌مشاهده در پوشه و زیرپوشه‌هایش."""
+    children = conn.execute("SELECT id FROM nodes WHERE parent_id=? AND deleted_at IS NULL", (node_id,)).fetchall()
+    return len(catalog.visible_resources(conn, node_id)) + sum(_count(conn, r[0]) for r in children)
+
+
+def _folder_button(node_id, title, count) -> tuple:
+    return f"{folder_label(title)} · {count}", f"f:{node_id}:0"
+
+
+def _matching_folders(conn, query, limit=4) -> list:
+    """پوشه‌هایی که نامشان با عبارت می‌خواند؛ کاربر با یک لمس وارد درس می‌شود."""
+    wanted = norm(query).strip()
+    if len(wanted) < 2:
+        return []
+    found = []
+    for node_id, title in conn.execute("SELECT id,title FROM nodes WHERE deleted_at IS NULL ORDER BY id").fetchall():
+        if wanted in norm(title) and (count := _count(conn, node_id)):
+            found.append(_folder_button(node_id, title, count))
+            if len(found) == limit:
+                break
+    return found
 
 
 def results(conn, query, page=0, folder_id=None, kind=None):
@@ -61,16 +152,22 @@ def results(conn, query, page=0, folder_id=None, kind=None):
         except LookupError:
             return "این پوشه در دسترس نیست.", [("🔎 جست‌وجو در کل کتابخانه", "in:0")]
     rows = search.find(conn, query, PAGE + 1, page * PAGE, folder_id, kind)  # یکی اضافه: آیا صفحهٔ بعد هست؟
-    buttons = [file_button(conn, i, t) for i, t in rows[:PAGE]]
+    folders = _matching_folders(conn, query) if page == 0 and folder_id is None and not kind else []
+    buttons = folders + [file_button(conn, i, t) for i, t in rows[:PAGE]]
     if page > 0:
         buttons.append(("◀️ قبلی", f"q:{page - 1}"))
     if len(rows) > PAGE:
         buttons.append(("بعدی ▶️", f"q:{page + 1}"))
-    buttons += [(("✅ " if key == kind else "") + label, f"k:{'' if key == kind else key}")
-                for key, (label, _) in search.KINDS.items()]  # زدن دوباره فیلتر را برمی‌دارد
+    if rows or kind:  # فیلتر فقط وقتی به کار می‌آید
+        buttons += [(("✅ " if key == kind else "") + label, f"k:{'' if key == kind else key}")
+                    for key, (label, _) in search.KINDS.items()]  # زدن دوباره فیلتر را برمی‌دارد
     if scope is not None:
         buttons.append(("🔎 جست‌وجو در کل کتابخانه", "in:0"))
-    text = "نتایج:" if rows else "چیزی پیدا نشد."
+    if not rows and not folders:
+        buttons.append(("📨 درخواست همین منبع", "rq"))
+        text = f"برای «{query}» فایلی پیدا نشد.\nواژهٔ کوتاه‌تری بفرستید یا آن را درخواست دهید."
+    else:
+        text = f"🔎 نتایج «{query}»"
     return (f"{text}\nپوشه: {scope}" if scope else text), buttons
 
 

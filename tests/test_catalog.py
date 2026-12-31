@@ -49,3 +49,21 @@ class CatalogTests(unittest.TestCase):
         self.assertEqual(copy.execute("SELECT user_id FROM users").fetchone()[0], 7)
         copy.close()
         old.close()
+
+
+class BulkFolderTests(unittest.TestCase):
+    def test_add_all_subjects_once(self):
+        import os
+        import tempfile
+
+        from swmc import catalog, db, lexicon
+        with tempfile.TemporaryDirectory() as tmp:
+            conn = db.connect(os.path.join(tmp, "f.db"))
+            db.migrate(conn)
+            made, skipped = catalog.add_folders(conn, 1, catalog.SUBJECTS)
+            self.assertEqual((len(made), skipped), (len(catalog.SUBJECTS), 0))
+            self.assertEqual(catalog.add_folders(conn, 1, catalog.SUBJECTS), ([], len(catalog.SUBJECTS)))
+            table = lexicon.index()
+            for name in catalog.SUBJECTS[:-1]:  # «ورودی» درس نیست
+                self.assertTrue(lexicon.concepts(name, table), name)
+            conn.close()

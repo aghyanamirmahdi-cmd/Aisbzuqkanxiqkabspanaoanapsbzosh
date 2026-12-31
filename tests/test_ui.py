@@ -42,3 +42,11 @@ class UiTests(unittest.TestCase):
             ui.admin_action(conn, 1, f"p:{rid}:withdrawn")
             self.assertFalse(ui.deliver(conn, rid, copy))
             conn.close()
+
+class LayoutTests(unittest.TestCase):
+    def test_folders_in_two_columns_files_and_back_alone(self):
+        buttons = [("🫀 قلب", "f:1:0"), ("🧠 اعصاب", "f:2:0"), ("🩸 خون", "f:3:0"), ("📄 جزوه", "r:1"),
+                   ("◀️ قبلی", "f:0:0"), ("بعدی ▶️", "f:0:2"), ("⬅️ بازگشت", "f:0:0")]
+        self.assertEqual([len(r) for r in ui.layout(buttons)], [2, 1, 1, 2, 1])
+        long = [("👂 گوش و حلق و بینی و گردن", "f:4:0"), ("🫀 قلب", "f:1:0")]
+        self.assertEqual([len(r) for r in ui.layout(long)], [1, 1])

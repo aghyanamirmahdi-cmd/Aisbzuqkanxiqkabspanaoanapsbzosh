@@ -54,7 +54,7 @@ GLOSSARY = (Path(__file__).with_name("glossary.txt")).read_text(encoding="utf-8"
 # این واژه‌ها داخل ترکیب معنای دیگری دارند («سطح داخلی» طب داخلی نیست)
 NOT_PART = {"داخلی", "روان", "اندام"}
 NOT_PART_IN = {"غدد بزاقی"}  # «غدد» اینجا غدد درون‌ریز نیست
-SKIP = {"LAST"}  # مخففی که واژهٔ عادی انگلیسی هم هست
+SKIP = {"LAST", "حذف", "ترک", "کره"}  # واژه‌هایی که در متن عادی معنای دیگری هم دارند
 
 
 def _stem(word):
@@ -150,21 +150,32 @@ def index(conn=None) -> dict:
     return table
 
 
-def _matches(text, table):
-    """کلیدهای پیداشده، با تکرار؛ بلندترین ترکیب اول تطبیق داده می‌شود."""
-    words, i = tokens(text), 0
-    longest = _base()[2]
+def _spans(words, table):
+    """(کلید، شروع، طول) با تکرار؛ بلندترین ترکیب اول تطبیق داده می‌شود."""
+    i, longest = 0, _base()[2]
     while i < len(words):
         for size in range(min(longest, len(words) - i), 0, -1):
             joined = "".join(words[i:i + size])
             if joined not in table and joined.startswith("و") and size == 1:
                 joined = joined[1:]
             if joined in table:
-                yield joined
+                yield joined, i, size
                 i += size
                 break
         else:
             i += 1
+
+
+def _matches(text, table):
+    """کلیدهای پیداشده، با تکرار."""
+    return (term for term, _, _ in _spans(tokens(text), table))
+
+
+def phrases(text, table) -> list:
+    """واژه‌های پیداشده با فاصلهٔ اصلی‌شان، با تکرار."""
+    words = tokens(text)
+    return [term if size == 1 else " ".join(words[start:start + size])
+            for term, start, size in _spans(words, table)]
 
 
 def concepts(text, table) -> set:

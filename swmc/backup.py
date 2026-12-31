@@ -183,7 +183,11 @@ async def send_if_changed(conn, client, chat_id, interval_sec, state, now=None):
     now = time.time() if now is None else now
     mark = conn.execute("SELECT (SELECT MAX(id) FROM audit_logs), (SELECT COUNT(*) FROM users), "
                         "(SELECT COUNT(*) FROM ingestion_jobs WHERE state='VERIFIED'), "
-                        "(SELECT COUNT(*) FROM reports), (SELECT COUNT(*) FROM favorites)").fetchone()
+                        "(SELECT COUNT(*) FROM reports), (SELECT COUNT(*) FROM favorites), "
+                        "(SELECT COUNT(*) FROM preview_archive), (SELECT MAX(updated_at) FROM enrich), "
+                        "(SELECT MAX(updated_at) FROM voice_jobs), "
+                        "(SELECT COUNT(*) FROM users WHERE release=(SELECT value FROM settings WHERE key='release'))"
+                        ).fetchone()
     saved = conn.execute("SELECT value FROM settings WHERE key='backup_interval_min'").fetchone()
     if saved and interval_sec:  # صفر یعنی بکاپ فوری هنگام خاموشی
         interval_sec = int(saved[0]) * 60

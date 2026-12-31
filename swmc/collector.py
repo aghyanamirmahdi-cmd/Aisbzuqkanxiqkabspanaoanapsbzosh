@@ -5,7 +5,7 @@
 import logging
 import time
 
-from . import catalog, classify, tags
+from . import catalog, classify, media, tags
 from .logsafe import redact
 
 log = logging.getLogger("swmc.collector")
@@ -36,10 +36,11 @@ def remove_source(conn, actor, source_id):
 
 
 def listing(conn) -> str:
-    rows = conn.execute("SELECT id,ref,folder_id,error,backfill,paused FROM sources ORDER BY id").fetchall()
+    rows = conn.execute("SELECT id,ref,folder_id,error,backfill,paused,university FROM sources ORDER BY id").fetchall()
     return "\n".join(f"{i} | {r} → پوشه {f}" + (" | ❤️ فقط لایک‌شده‌ها" if m == LIKE else "") +
                      (" | ⏸ متوقف" if p else "") +
-                     (f" | ⚠️ {e}" if e else "") for i, r, f, e, m, p in rows) or "منبعی نداریم."
+                     (f" | 🎓 {u}" if u else f" | 🎓 ؟ /sourceuni {i} نام") +
+                     (f" | ⚠️ {e}" if e else "") for i, r, f, e, m, p, u in rows) or "منبعی نداریم."
 
 
 def _fail(conn, source_id, reason):
@@ -84,11 +85,19 @@ async def _import(conn, client, message, chat, chat_id, folder_id, actor, primar
                      "VALUES(?,'primary',?,?,'saved')", (rid, primary, copy.id))
         conn.execute("INSERT INTO ingestion_jobs(idempotency_key,resource_id,state) VALUES(?,?,'PENDING_ARCHIVE')",
                      (key, rid))
+    catalog.set_rights(conn, 0, rid, catalog.DEFAULT_RIGHTS)
     return rid
 
 
+def _video(message) -> bool:
+    """ویدئو، ویدئوی گرد و گیف (همه video/*)."""
+    file = getattr(message, "file", None)
+    return media.is_video(getattr(file, "mime_type", None), getattr(file, "name", None))
+
+
 def _wanted(message) -> bool:
-    return bool(message.document and not message.sticker and not getattr(message, "noforwards", False))
+    return bool(message.document and not message.sticker and not getattr(message, "noforwards", False)
+                and not _video(message))
 
 
 def _skip_reason(message) -> str:
@@ -97,6 +106,8 @@ def _skip_reason(message) -> str:
         return "محتوای محافظت‌شده"
     if getattr(message, "sticker", None):
         return "استیکر"
+    if _video(message):
+        return "ویدئو (پردازش نمی‌شود)"
     return "رسانهٔ غیرفایلی" if getattr(message, "media", None) else ""
 
 
@@ -152,6 +163,8 @@ async def collect(conn, client, primary, scanned=None):
                 _fail(conn, source_id, "محتوای این منبع محافظت‌شده است")
                 continue
             chat_id = await client.get_peer_id(chat)
+            with conn:  # برای دانشگاهِ فایل‌های این منبع
+                conn.execute("UPDATE sources SET chat_id=? WHERE id=?", (chat_id, source_id))
             if backfill == LIKE:
                 if scanned is not None:
                     if time.monotonic() - scanned.get(source_id, -LIKE_EVERY) < LIKE_EVERY:

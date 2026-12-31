@@ -11,44 +11,132 @@ import time
 import telebot
 from dotenv import load_dotenv
 
-from . import api, archive, backup, cloud, catalog, classify, collector, config, db, extra, health, ingest, lexicon, library, links, login, logsafe, menu, perms, premium, preview, selftest, status, tags, ui
+from . import api, archive, backup, cloud, catalog, classify, collector, config, db, extra, health, ingest, lexicon, library, links, login, logsafe, media, menu, novideo, perms, premium, preview, release, selftest, status, tags, ui, organize, voice
 
 log = logging.getLogger("swmc")
 
 
 def build_bot(cfg, conn, worker=None):
+    release.refresh(conn)
     bot = telebot.TeleBot(cfg.bot_token)
     lock = threading.Lock()
     limiter = status.RateLimit()
 
     def keyboard(buttons):
         markup = telebot.types.InlineKeyboardMarkup(row_width=1)
-        markup.add(*[telebot.types.InlineKeyboardButton(t[:60], callback_data=d, style=ui.style(t, d)) for t, d in buttons])
+        def button(t, d):
+            return telebot.types.InlineKeyboardButton(t[:60], callback_data=d, style=ui.style(t, d))
+
+        for row in ui.layout(buttons):
+            markup.row(*[button(*pair) for pair in row])
         return markup
+
+    def greet(m, text):
+        bot.send_message(m.chat.id, text, reply_markup=menu.reply_keyboard(m.from_user.id in cfg.admin_ids))
+
+    def outdated(user_id):
+        if user_id in cfg.admin_ids:
+            return False
+        with lock:
+            return release.stale(conn, user_id)
+
+    def ask_restart(chat_id):
+        markup = telebot.types.ReplyKeyboardMarkup(resize_keyboard=True)
+        markup.row(telebot.types.KeyboardButton("/start"))
+        bot.send_message(chat_id, release.NOTICE, reply_markup=markup)
+
+    # این دو دستگیره باید پیش از همه ثبت شوند
+    @bot.message_handler(content_types=["text", "document", "video", "video_note", "animation", "audio", "voice",
+                                        "photo", "sticker", "contact", "location"], chat_types=["private"],
+                         func=lambda m: (m.text or "").split()[:1] != ["/start"] and outdated(m.from_user.id))
+    def stopped(m):
+        ask_restart(m.chat.id)
+
+    @bot.callback_query_handler(func=lambda c: c.message is not None and c.message.chat.type == "private"
+                                and outdated(c.from_user.id))
+    def stopped_button(c):
+        bot.answer_callback_query(c.id, "ربات به‌روزرسانی شد. /start را بزنید.", show_alert=True)
+        ask_restart(c.message.chat.id)
+
+    @bot.message_handler(commands=["forceupdate"], chat_types=["private"], func=lambda m: m.from_user.id in cfg.admin_ids)
+    def force_update(m):
+        with lock:
+            release.force(conn)
+        bot.send_message(m.chat.id, "✅ کاربران در اولین کار بعدی باید /start بزنند.")
 
     @bot.message_handler(commands=["start"], chat_types=["private"])
     def start(m):
         searches.pop(m.from_user.id, None)
         with lock, conn:
-            conn.execute("INSERT OR IGNORE INTO users(user_id) VALUES(?)", (m.from_user.id,))
+            release.seen(conn, m.from_user.id)
             view = ui.folder(conn)
             commands = menu.commands_for(conn, cfg, m.from_user.id)
         menu.publish(bot, commands, m.from_user.id)
+        greet(m, "👋 خوش آمدید!\nنام درس، موضوع یا فایل را بنویسید تا پیدایش کنم؛ یا از فهرست زیر انتخاب کنید.")
         bot.send_message(m.chat.id, view[0], reply_markup=keyboard(view[1]))
 
     @bot.message_handler(commands=["health"], chat_types=["private"])
     def show_health(m):
         if m.from_user.id in cfg.admin_ids:
             with lock:
-                text = health.report(health.check(conn, cfg))
+                text = health.report(health.check(conn, cfg)) + f"\n🧬 نسخهٔ کد: {release._code()}"
             bot.send_message(m.chat.id, text)
 
-    login.register(bot, telebot, cfg, worker)
-    extra.register(bot, conn, lock, cfg, keyboard)  # پیش از دستگیرهٔ عمومی متن و دکمه
-
-    primary = cfg.chats["ARCHIVE_PRIMARY_CHAT_ID"]
+    @bot.message_handler(commands=["aimodels", "aimodel", "aitest", "airead"], chat_types=["private"],
+                         func=lambda m: m.from_user.id in cfg.admin_ids)
+    def ai_check(m):
+        command, *args = m.text.split()
+        if not cfg.ai_key:
+            return bot.send_message(m.chat.id, "کلید تنظیم نشده. GAPGPT_API_KEY را بگذارید و ربات را ری‌استارت کنید.")
+        with lock:
+            model = classify.current_model(conn, cfg.ai_model)
+        if command.split("@")[0] == "/aimodel":
+            if not args:
+                return bot.send_message(m.chat.id, f"مدل فعلی: {model}\nتغییر: /aimodel نام‌مدل")
+            try:
+                with lock:
+                    classify.set_model(conn, m.from_user.id, args[0])
+            except ValueError as error:
+                return bot.send_message(m.chat.id, f"❌ {error}")
+            return bot.send_message(m.chat.id, f"✅ مدل: {args[0]}\nبرای اطمینان /aitest را بزنید.")
+        if command.split("@")[0] == "/airead":
+            with lock:
+                if args and args[0] in ("on", "off"):
+                    classify.set_reading(conn, m.from_user.id, args[0] == "on")
+                state = "روشن" if classify.reads_content(conn) else "خاموش"
+            return bot.send_message(m.chat.id, f"خواندن متن PDF با مدل: {state}\nتغییر: /airead on یا /airead off")
+        bot.send_message(m.chat.id, "⏳ در حال بررسی…")
+        if command.startswith("/aimodels"):
+            replies = classify.list_report(cfg.ai_key, cfg.ai_url, " ".join(args))
+        else:
+            replies = [classify.test_report(cfg.ai_key, args[0] if args else model,
+                                            organize.SUBJECTS, organize.SYSTEMS, cfg.ai_url)]
+        for text in replies:
+            bot.send_message(m.chat.id, text)
 
     searches = {}  # عبارت و فیلترهای هر کاربر؛ در callback جا نمی‌شوند
+
+    def open_library(m):
+        searches.pop(m.from_user.id, None)
+        with lock:
+            view = ui.folder(conn)
+        bot.send_message(m.chat.id, view[0], reply_markup=keyboard(view[1]))
+
+    def open_search(m):
+        searches.pop(m.from_user.id, None)
+        bot.send_message(m.chat.id, "🔎 عبارت جست‌وجو را بفرستید.")
+
+    def open_help(m):
+        with lock:
+            commands = menu.commands_for(conn, cfg, m.from_user.id)
+        greet(m, menu.help_text(commands))
+
+    login.register(bot, telebot, cfg, worker)
+    # پیش از همهٔ دستگیره‌های متن، تا دکمه‌های کنار کیبورد متنِ جست‌وجو حساب نشوند
+    ask_university = extra.register(bot, conn, lock, cfg, keyboard,
+                                    {menu.LIBRARY: open_library, menu.SEARCH: open_search, menu.HELP: open_help})  # پیش از دستگیرهٔ عمومی متن و دکمه
+
+    primary = cfg.chats["ARCHIVE_PRIMARY_CHAT_ID"]
 
     def is_admin(m):
         return m.from_user.id in cfg.admin_ids
@@ -80,6 +168,26 @@ def build_bot(cfg, conn, worker=None):
             reply = f"⚠️ {error}"
         bot.send_message(m.chat.id, reply)
 
+    @bot.message_handler(commands=["addfolders"], chat_types=["private"], func=is_admin)
+    def add_many_folders(m):
+        """/addfolders: همهٔ درس‌ها. یا هر نام در یک خط؛ «/addfolders 3» سپس خط‌ها = زیرپوشه‌های ۳"""
+        first, *lines = m.text.split("\n")
+        args = first.split(maxsplit=1)[1:]
+        parent = None
+        if args and args[0].strip().isdigit():
+            parent = int(args[0])
+        else:
+            lines = args + lines
+        try:
+            with lock:
+                made, skipped = catalog.add_folders(conn, m.from_user.id, lines or catalog.SUBJECTS, parent)
+            reply = "\n".join(f"{i} 📁 {title}" for i, title in made) or "پوشهٔ تازه‌ای ساخته نشد."
+            if skipped:
+                reply += f"\n({skipped} پوشه از قبل بود)"
+        except (LookupError, ValueError) as error:
+            reply = f"⚠️ {error}"
+        bot.send_message(m.chat.id, reply[:4000])
+
     @bot.message_handler(commands=["addfolder"], chat_types=["private"], func=is_staff)
     def add_folder(m):
         """/addfolder عنوان   یا   /addfolder 3 عنوان (زیرپوشهٔ ۳)"""
@@ -107,13 +215,18 @@ def build_bot(cfg, conn, worker=None):
             rows = conn.execute(sql).fetchall()
         bot.send_message(m.chat.id, "\n".join(" | ".join(map(str, r))[:150] for r in rows) or "خالی است")
 
-    @bot.message_handler(content_types=["document", "video", "audio"], chat_types=["private"], func=is_staff)
+    @bot.message_handler(content_types=["document", "video", "video_note", "animation", "audio", "voice"], chat_types=["private"], func=is_staff)
     def upload(m):
+        document = m.document if m.content_type == "document" else None
+        if m.content_type in ("video", "video_note", "animation") or (
+                document and media.is_video(document.mime_type, document.file_name)):
+            return bot.send_message(m.chat.id, "⚠️ " + media.REFUSED)
         match = re.fullmatch(r"([0-9]+)(?:\s+(.+))?", (m.caption or "").strip(), re.S)
         if not primary or not match:
             return bot.send_message(m.chat.id, "کپشن: شمارهٔ پوشه و عنوان. آرشیو اصلی هم باید تنظیم باشد.")
         item = getattr(m, m.content_type)
-        name = getattr(item, "file_name", None) or f"{m.content_type}-{m.message_id}"
+        name = getattr(item, "file_name", None) or f"{m.content_type}-{m.message_id}" + (
+            ".ogg" if m.content_type == "voice" else "")
         try:
             with lock:
                 if not may_edit(m.from_user.id, int(match[1])):
@@ -141,10 +254,11 @@ def build_bot(cfg, conn, worker=None):
             options = classify.folders(conn)
             picks = classify.local(conn, rid)
             percent = list(classify.chances(conn, rid).items())[:3]
+            model = classify.current_model(conn, cfg.ai_model) if cfg.ai_key else ""
         reason = ""
         if cfg.ai_key:
             try:  # بیرون از lock تا ربات منتظر شبکه نماند
-                found = classify.ai(cfg.ai_key, cfg.ai_model, title, name, options)
+                found = classify.ai(cfg.ai_key, model, title, name, options, url=cfg.ai_url)
                 if found:
                     picks = [found[0]] + [p for p in picks if p != found[0]][:2]
                     reason = f"\nهوش مصنوعی: {options[found[0]]}\n{found[1]}"
@@ -174,7 +288,29 @@ def build_bot(cfg, conn, worker=None):
         with lock:
             preview.remember(conn, rid, total, ids)
 
+    def send_stored(rid, user_id, chat_id):
+        """پیش‌نمایشِ از پیش ساخته‌شده در گروه پشتیبان؛ False یعنی باید ساخته شود."""
+        with lock:
+            found = organize.stored_preview(conn, rid)
+            visible = ui.copies(conn, rid)[1]
+            locked = user_id not in cfg.admin_ids and ui.locked(conn, rid, user_id)
+        if not found or not visible:
+            return False
+        chat, total, ids = found
+        count = preview.allowed(total, locked)
+        if not count:
+            return False
+        try:
+            bot.copy_messages(chat_id, chat, ids[:count], remove_caption=True)
+        except Exception as error:
+            log.warning("preview stored: %s", logsafe.redact(error))
+            return False
+        bot.send_message(chat_id, f"👆 {count} صفحهٔ اول از {total}")
+        return True
+
     def show_preview(rid, user_id, chat_id):
+        if send_stored(rid, user_id, chat_id):
+            return None
         with lock:
             saved = preview.cached(conn, rid)
         if saved:
@@ -215,6 +351,17 @@ def build_bot(cfg, conn, worker=None):
                         return bot.answer_callback_query(c.id, "عبارت را دوباره بفرستید.", show_alert=True)
                     view = ui.results(conn, state["query"], int(rest[0]) if kind == "q" else 0,
                                       state.get("folder"), state.get("kind"))
+            elif kind == "rq":
+                with lock:
+                    query = searches.get(c.from_user.id, {}).get("query")
+                    if not query:
+                        note = "عبارت را دوباره بفرستید."
+                    else:
+                        try:
+                            number = library.report(conn, c.from_user.id, "request", query)
+                            note = f"✅ درخواست ثبت شد. شمارهٔ پیگیری: {number}"
+                        except ValueError as error:
+                            note = str(error)
             elif kind == "o":
                 searches[c.from_user.id] = {"folder": int(rest[0])}
                 note = "عبارت جست‌وجو در این پوشه را بفرستید."
@@ -235,7 +382,8 @@ def build_bot(cfg, conn, worker=None):
                     pass
                 elif card:
                     bot.send_message(c.message.chat.id, f"📄 {title or 'فایل'}", reply_markup=keyboard(
-                        [("⬇️ دریافت فایل", f"d:{rid}"), ("👁 پیش‌نمایش ۵ صفحهٔ اول", f"w:{rid}")]))
+                        [("⬇️ دریافت فایل", f"d:{rid}"), ("👁 پیش‌نمایش ۵ صفحهٔ اول", f"w:{rid}"),
+                         ("⭐ نشان کردن / برداشتن", f"fav:{rid}")]))
                 elif kind == "w":
                     note = show_preview(rid, c.from_user.id, c.message.chat.id)
                 else:
@@ -354,13 +502,14 @@ def build_bot(cfg, conn, worker=None):
     @bot.message_handler(commands=["addsource", "sources", "delsource"], chat_types=["private"], func=is_admin)
     def source_command(m):
         command, *args = m.text.split()
+        added = None
         try:
             with lock:
                 if command == "/addsource":
                     mode = {"": collector.NEW, "all": collector.ALL, "like": collector.LIKE}.get(" ".join(args[2:]))
                     if mode is None:
                         raise ValueError("آخر دستور فقط all یا like می‌تواند باشد")
-                    collector.add_source(conn, m.from_user.id, args[0], int(args[1]), mode)
+                    added = collector.add_source(conn, m.from_user.id, args[0], int(args[1]), mode)
                 elif command == "/delsource":
                     collector.remove_source(conn, m.from_user.id, int(args[0]))
                 reply = collector.listing(conn)
@@ -371,6 +520,8 @@ def build_bot(cfg, conn, worker=None):
         except (LookupError, ValueError) as error:
             reply = f"⚠️ {error}"
         bot.send_message(m.chat.id, reply)
+        if added:
+            ask_university(m.chat.id, m.from_user.id, added)
 
     @bot.message_handler(commands=["tag", "untag", "tags"], chat_types=["private"], func=is_admin)
     def tag_command(m):
@@ -405,6 +556,17 @@ def build_bot(cfg, conn, worker=None):
             reply = f"⚠️ {error}"
         bot.send_message(m.chat.id, reply[:4000])
 
+    @bot.message_handler(commands=["voicebot"], chat_types=["private"], func=is_admin)
+    def voice_command(m):
+        try:
+            with lock:
+                reply = voice.command(conn, m.from_user.id, m.text.split()[1:])
+        except IndexError:
+            reply = "مثال: /voicebot time 60"
+        except ValueError as error:
+            reply = f"⚠️ {error}"
+        bot.send_message(m.chat.id, reply[:4000])
+
     @bot.message_handler(commands=["apiclient", "apiclients", "apirevoke"], chat_types=["private"], func=is_admin)
     def api_command(m):
         command, *args = m.text.split()
@@ -428,14 +590,11 @@ def build_bot(cfg, conn, worker=None):
 
     @bot.message_handler(commands=["search"], chat_types=["private"])
     def ask_search(m):
-        searches.pop(m.from_user.id, None)
-        bot.send_message(m.chat.id, "🔎 عبارت جست‌وجو را بفرستید.")
+        open_search(m)
 
     @bot.message_handler(commands=["help"], chat_types=["private"])
     def show_help(m):
-        with lock:
-            commands = menu.commands_for(conn, cfg, m.from_user.id)
-        bot.send_message(m.chat.id, menu.help_text(commands))
+        open_help(m)
 
     @bot.message_handler(content_types=["text"], chat_types=["private"])
     def find(m):
@@ -468,6 +627,9 @@ def run():
         safety.close()
     db.migrate(conn)
     links.clean_existing(conn)
+    catalog.default_rights_once(conn)
+    novideo.hide(conn)  # حذف کامل از آرشیو را Worker انجام می‌دهد
+    log.info("version: %s", release._code())
     log.info("health: %s", health.check(conn, cfg))
     worker = None
     if cfg.api_id and all(cfg.chats.values()):

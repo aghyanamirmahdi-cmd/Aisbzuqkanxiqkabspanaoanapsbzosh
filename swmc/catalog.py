@@ -5,7 +5,7 @@
 import json
 import uuid
 
-from . import links
+from . import links, media
 
 MAX_DEPTH = 8
 PUBLIC_RIGHTS = ("public_domain", "open_license", "permission_granted", "user_upload_authorized")
@@ -83,10 +83,37 @@ def set_premium(conn, actor, resource_id, value: bool):
     _update(conn, actor, resource_id, "premium", int(value))
 
 
+# پوشه‌های درسی پیش‌فرض برای /addfolders؛ نام‌ها باید در واژه‌نامه شناخته شوند
+SUBJECTS = ("آناتومی", "فیزیولوژی", "بیوشیمی", "بافت شناسی", "جنین شناسی", "ژنتیک", "میکروب شناسی", "ویروس شناسی",
+            "انگل شناسی", "قارچ شناسی", "ایمنی شناسی", "پاتولوژی", "فارماکولوژی", "آمار", "قلب", "تنفس", "گوارش",
+            "کلیه", "غدد", "اعصاب", "خون", "داخلی", "جراحی", "کودکان", "تولیدمثل", "روانپزشکی", "پوست", "چشم",
+            "گوش و حلق و بینی", "رادیولوژی", "اخلاق پزشکی", "ورودی")
+
+
+def add_folders(conn, actor, titles, parent=None) -> tuple:
+    """(ساخته‌شده‌ها به شکل [(شماره، نام)]، تعداد تکراری‌ها). نام تکراری در همان سطح دوباره ساخته نمی‌شود."""
+    def same(title):
+        return "".join(title.replace("\u200c", " ").split()).casefold()
+
+    have = {same(r[0]) for r in conn.execute("SELECT title FROM nodes WHERE parent_id IS ? AND deleted_at IS NULL", (parent,))}
+    made, skipped = [], 0
+    for title in (" ".join(t.split()) for t in titles):
+        if not title:
+            continue
+        if same(title) in have:
+            skipped += 1
+            continue
+        made.append((add_folder(conn, actor, title, parent), title))
+        have.add(same(title))
+    return made, skipped
+
+
 def add_resource(conn, actor, node_id, title, file_name, **meta) -> int:
     allowed = {"mime_type", "size_bytes", "sha256", "source_chat_id", "source_message_id", "tags"}
     if set(meta) - allowed:
         raise ValueError("فیلد ناشناخته")
+    if media.is_video(meta.get("mime_type"), file_name):  # تنها راه ورود منبع
+        raise ValueError(media.REFUSED)
     with conn:
         folder = _path(conn, node_id)
         if not folder:
@@ -122,6 +149,19 @@ def move_resource(conn, actor, resource_id, node_id):
 
 def set_rights(conn, actor, resource_id, status):
     _update(conn, actor, resource_id, "rights_status", status)
+
+
+DEFAULT_RIGHTS = "public_domain"
+
+
+def default_rights_once(conn):
+    """یک بار: منابع قدیمیِ «نامشخص» مجوز پیش‌فرض می‌گیرند؛ انتخاب‌های بعدی مدیر دست نمی‌خورد."""
+    if conn.execute("SELECT 1 FROM settings WHERE key='default_rights'").fetchone():
+        return
+    for (rid,) in conn.execute("SELECT id FROM resources WHERE rights_status='unknown' AND deleted_at IS NULL").fetchall():
+        set_rights(conn, 0, rid, DEFAULT_RIGHTS)
+    with conn:
+        conn.execute("INSERT INTO settings VALUES('default_rights','1')")
 
 
 def set_publish(conn, actor, resource_id, status):

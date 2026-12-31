@@ -44,7 +44,7 @@ class CollectorTests(unittest.TestCase):
             return client.sent, rows
 
     def test_backfill_dedupes_and_stays_draft(self):
-        self.assertEqual(self.run_case(False, True), (2, [("unknown", "draft")] * 2))
+        self.assertEqual(self.run_case(False, True), (2, [("public_domain", "draft")] * 2))
 
     def test_interrupted_import_leaves_one_live_resource(self):
         class Dies(Client):

@@ -1,0 +1,10 @@
+.git
+.env
+.env.*
+data/
+*.session
+*.db
+*.db-*
+*.bak
+**/__pycache__
+*.zip

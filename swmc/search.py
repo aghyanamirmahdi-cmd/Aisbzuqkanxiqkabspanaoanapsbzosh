@@ -6,7 +6,6 @@ from .search_norm import norm
 
 KINDS = {"pdf": ("📕 PDF", (".pdf",)),
          "slide": ("📊 اسلاید", (".ppt", ".pptx", ".odp", ".key")),
-         "video": ("🎬 ویدیو", (".mp4", ".mkv", ".mov", ".avi", ".webm")),
          "audio": ("🎧 صوت", (".mp3", ".m4a", ".ogg", ".wav", ".opus"))}
 
 

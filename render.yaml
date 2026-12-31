@@ -37,3 +37,5 @@ services:
         sync: false
       - key: ARCHIVE_2FA_PASSWORD
         sync: false
+      - key: GAPGPT_API_KEY
+        sync: false

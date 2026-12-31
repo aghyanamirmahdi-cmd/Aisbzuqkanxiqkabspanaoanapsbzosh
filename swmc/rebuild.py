@@ -6,7 +6,7 @@ import asyncio
 import json
 import sys
 
-from . import backup, config, db, events, tg_user
+from . import backup, config, db, events, media, tg_user
 
 
 async def collect(client, chats):
@@ -60,7 +60,7 @@ def apply(conn, ordered, manifests) -> int:
                     (event["at"] if action == "folder.delete" else None, uid)).rowcount > 0
             elif action == "resource.add":
                 node, copies = _one(conn, "nodes", d["folder"]), manifests.get(uid)
-                done = node is not None and bool(copies)
+                done = node is not None and bool(copies) and not media.is_video(d.get("mime_type"), d.get("file_name"))
                 if done and _one(conn, "resources", uid) is None:
                     m = next(iter(copies.values()))[2]
                     rid = conn.execute(
@@ -76,7 +76,7 @@ def apply(conn, ordered, manifests) -> int:
                                  "VALUES(?,?,'PENDING_ARCHIVE')", (f"rebuild:{uid}", rid))
             elif action in ("resource.rights_status", "resource.publish_status", "resource.premium", "resource.title", "resource.bare", "resource.keywords",
                             "resource.author", "resource.university", "resource.year", "resource.language",
-                            "resource.resource_type", "resource.supersedes_uuid"):
+                            "resource.resource_type", "resource.supersedes_uuid", "resource.recheck"):
                 column = action.split(".")[1]
                 done = conn.execute(f"UPDATE resources SET {column}=? WHERE uuid=?",
                                     (d["value"], uid)).rowcount > 0

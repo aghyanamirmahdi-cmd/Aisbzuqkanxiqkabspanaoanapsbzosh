@@ -21,7 +21,8 @@ class Config:
     session_path: str = "data/archive.session"
     backup_interval_min: int = 180
     ai_key: str = field(default="", repr=False)
-    ai_model: str = "claude-haiku-5-5"
+    ai_model: str = "gpt-5-nano"
+    ai_url: str = "https://api.gapgpt.ir/v1"
     session_string: str = field(default="", repr=False)
     free_daily_limit: int = 0  # ۰ = بدون سقف
     payment_note: str = ""  # راهنمای واریز که مالک می‌نویسد
@@ -64,8 +65,9 @@ def load(env=None) -> Config:
     return Config(token, frozenset(map(int, admins)), env.get("DB_PATH", "data/swmc.db"), chats,
                   int(api_id) if api_id else None, api_hash,
                   env.get("SESSION_PATH", "data/archive.session"), int(interval),
-                  env.get("ANTHROPIC_API_KEY", "").strip(),
-                  env.get("AI_MODEL", "").strip() or "claude-haiku-5-5",
-                  env.get("SESSION_STRING", "").strip(), int(limit),
-                  env.get("PAYMENT_NOTE", "").strip()[:500],
-                  phone, env.get("ARCHIVE_2FA_PASSWORD", ""))
+                  env.get("GAPGPT_API_KEY", "").strip(),
+                  env.get("AI_MODEL", "").strip() or "gpt-5-nano",
+                  session_string=env.get("SESSION_STRING", "").strip(), free_daily_limit=int(limit),
+                  payment_note=env.get("PAYMENT_NOTE", "").strip()[:500],
+                  phone=phone, password=env.get("ARCHIVE_2FA_PASSWORD", ""),
+                  ai_url=env.get("AI_BASE_URL", "").strip() or "https://api.gapgpt.ir/v1")

@@ -93,6 +93,17 @@ MIGRATIONS = [
         """CREATE TRIGGER tr_search_meta AFTER UPDATE OF author,university ON resources BEGIN
            INSERT OR IGNORE INTO search_dirty VALUES(new.id); END""",
     ],
+    ["CREATE TABLE voice_jobs (resource_id INTEGER PRIMARY KEY, status TEXT NOT NULL, tries INTEGER NOT NULL, "
+     "next_at REAL NOT NULL, note TEXT NOT NULL, updated_at REAL NOT NULL)"],
+    ["ALTER TABLE sources ADD COLUMN university TEXT NOT NULL DEFAULT ''",
+     "ALTER TABLE sources ADD COLUMN chat_id INTEGER",
+     "CREATE TABLE enrich (resource_id INTEGER PRIMARY KEY, version INTEGER NOT NULL, status TEXT NOT NULL, "
+     "tries INTEGER NOT NULL, next_at REAL NOT NULL, subject TEXT NOT NULL, share REAL NOT NULL, "
+     "teacher TEXT NOT NULL, session INTEGER, note TEXT NOT NULL, updated_at REAL NOT NULL)",
+     "CREATE TABLE preview_archive (resource_id INTEGER PRIMARY KEY, chat_id INTEGER NOT NULL, "
+     "total INTEGER NOT NULL, message_ids TEXT NOT NULL)"],
+    ["ALTER TABLE resources ADD COLUMN recheck INTEGER NOT NULL DEFAULT 0"],
+    ["ALTER TABLE users ADD COLUMN release TEXT NOT NULL DEFAULT ''"],
 ]
 
 

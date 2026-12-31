@@ -8,7 +8,7 @@ import os
 import tempfile
 import time
 
-from . import backup, catalog, classify, collector, db, events, integrity, links, pdftext, preview, selftest, tags, tg_user
+from . import backup, catalog, classify, collector, db, events, integrity, links, novideo, organize, pdftext, preview, selftest, tags, tg_user, voice
 from .logsafe import redact
 
 log = logging.getLogger("swmc.archive")
@@ -154,12 +154,13 @@ async def process(conn, client, job_id, rid, backup_chat):
     _state(conn, job_id, "VERIFIED")
 
 
-async def run_due(conn, client, backup_chat, now=None):
+async def run_due(conn, client, backup_chat, now=None, limit=None):
+    """اگر تلگرام FloodWait داد، ثانیه‌های انتظار را برمی‌گرداند؛ وگرنه ۰."""
     now = time.time() if now is None else now
     jobs = conn.execute(
         "SELECT id,resource_id,retry_count FROM ingestion_jobs WHERE state NOT IN ('VERIFIED','MANUAL_REVIEW') "
         "AND (next_retry_at IS NULL OR CAST(next_retry_at AS REAL)<=?) ORDER BY id", (now,)).fetchall()
-    for job_id, rid, retries in jobs:
+    for job_id, rid, retries in jobs[:limit]:
         try:
             await process(conn, client, job_id, rid, backup_chat)
         except Exception as error:
@@ -173,7 +174,25 @@ async def run_due(conn, client, backup_chat, now=None):
                               redact(f"{type(error).__name__}: {error}")[:500], job_id))
             log.warning("job %s: %s", job_id, redact(error))
             if flood:
-                return  # بقیهٔ کارها هم با همین محدودیت روبه‌رو می‌شوند
+                return error.seconds  # بقیهٔ کارها هم با همین محدودیت روبه‌رو می‌شوند
+    return 0
+
+
+async def send_round(conn, client, primary, backup_chat, hold, clock=time.time):
+    """یک دور کوچک ارسال (یک job و چند رویداد). تا پایان FloodWait هیچ‌کدام تلاش نمی‌کنند.
+
+    خروجی: زمانی که پیش از آن نباید دوباره ارسال کرد.
+    """
+    if clock() < hold:
+        return hold
+    wait = await run_due(conn, client, backup_chat, clock(), limit=1)
+    if not wait:
+        try:
+            await events.publish(conn, client, [primary, backup_chat], limit=2)
+        except Exception as error:
+            wait = getattr(error, "seconds", 0)
+            log.error("events: %s", redact(error))
+    return clock() + wait + 1 if wait else 0
 
 
 STOP = threading.Event()  # خاموش شدن سرور: آخرین بکاپ و خروج
@@ -188,8 +207,24 @@ async def _serve(cfg):
         return
     await tg_user.with_flood_wait(client.get_dialogs)
     chats = {k: v for k, v in cfg.chats.items()}
-    resume_at, scanned, saved = 0, {}, {}
+    resume_at, send_at, scanned, saved = 0, 0, {}, {}
+    async def purge():
+        try:
+            await novideo.purge(conn, client, [chats["ARCHIVE_PRIMARY_CHAT_ID"], chats["ARCHIVE_BACKUP_CHAT_ID"]],
+                                chats["BACKUP_CHAT_ID"])
+        except Exception as error:  # FloodWait یا قطعی شبکه
+            log.warning("video purge: %s", redact(error))
+        return time.time() + 600
+
+    purge_at = await purge()
+    listener = asyncio.create_task(voice.run_forever(conn, client))
+    organizer = asyncio.create_task(organize.run_forever(
+        conn, client, cfg.chats["ARCHIVE_BACKUP_CHAT_ID"],
+        ai=(cfg.ai_key, cfg.ai_model, cfg.ai_url) if cfg.ai_key else None,
+        notify=organize.notifier(cfg.bot_token, cfg.admin_ids)))
     while True:
+        if time.time() >= purge_at:  # اگر چیزی پاک‌نشده مانده باشد (یا از بازیابی برگشته باشد)
+            purge_at = await purge()
         await selftest.serve_requests(conn, client, chats)
         await preview.serve(conn, client)
         if time.time() >= resume_at:
@@ -198,22 +233,20 @@ async def _serve(cfg):
             except Exception as error:  # FloodWait
                 resume_at = time.time() + getattr(error, "seconds", 60)
                 log.warning("collector: %s", redact(error))
-        await run_due(conn, client, cfg.chats["ARCHIVE_BACKUP_CHAT_ID"])
+        send_at = await send_round(conn, client, cfg.chats["ARCHIVE_PRIMARY_CHAT_ID"],
+                                   cfg.chats["ARCHIVE_BACKUP_CHAT_ID"], send_at)
         try:
             await integrity.serve(conn, client)
         except Exception as error:
             log.warning("integrity: %s", redact(error))
-        try:
-            await events.publish(conn, client, [cfg.chats["ARCHIVE_PRIMARY_CHAT_ID"],
-                                                cfg.chats["ARCHIVE_BACKUP_CHAT_ID"]])
-        except Exception as error:
-            log.error("events: %s", redact(error))
         try:
             await backup.send_if_changed(conn, client, cfg.chats["BACKUP_CHAT_ID"], cfg.backup_interval_min * 60, saved)
         except Exception as error:
             log.error("backup: %s", redact(error))
         for _ in range(10):  # پیش‌نمایش منتظر دور بعدی نماند
             if STOP.is_set():
+                listener.cancel()
+                organizer.cancel()
                 await backup.send_if_changed(conn, client, cfg.chats["BACKUP_CHAT_ID"], 0, saved)
                 await client.disconnect()
                 return

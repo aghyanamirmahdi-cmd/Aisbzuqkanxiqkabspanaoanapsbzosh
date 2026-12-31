@@ -1,12 +1,13 @@
 """دستورها و دکمه‌های Stage 6 تا 12. منطق در ماژول‌های جدا و قابل‌تست است؛ اینجا فقط رابط است."""
 import logging
 import time
+from types import SimpleNamespace
 
-from . import admin, billing, catalog, integrity, library, meta, status, ui
+from . import admin, billing, catalog, collector, integrity, library, links, menu, meta, organize, review, status, ui
 from .logsafe import redact
 
-USER_CALLBACKS = ("fav", "rep", "inf", "buy")
-ADMIN_CALLBACKS = ("adm", "mta", "mtk", "dfy")
+USER_CALLBACKS = ("fav", "rep", "inf", "buy", "more")
+ADMIN_CALLBACKS = ("rv", "adm", "mta", "mtk", "dfy")
 REPORT_WAIT = 600  # ثانیه
 log = logging.getLogger("swmc")
 
@@ -18,11 +19,16 @@ def file_actions(rid):
 def panel():
     return "🗂 پنل مدیریت", [("📊 داشبورد", "adm:stats"), ("⚠️ خطادارها", "adm:failed"),
                             ("📨 گزارش‌ها", "adm:reports"), ("💳 پرداخت‌ها", "adm:payments"),
-                            ("📜 تاریخچهٔ تغییرها", "adm:audit"), ("📥 در انتظار انتشار", "adm:pending")]
+                            ("📜 تاریخچهٔ تغییرها", "adm:audit"), ("📥 در انتظار انتشار", "adm:pending"),
+                            ("📈 وضعیت", "adm:status"), ("📡 منابع", "adm:sources")]
 
 
 def panel_view(conn, page):
     back = [("⬅️ پنل", "adm:home")]
+    if page == "status":
+        return status.report(conn), back
+    if page == "sources":
+        return collector.listing(conn), back
     if page == "stats":
         return admin.dashboard(conn), back
     if page == "failed":
@@ -101,7 +107,7 @@ USAGE = {"meta": "/meta شماره university|author|year|language|resource_type
          "resumesource": "/resumesource شماره"}
 
 
-def register(bot, conn, lock, cfg, keyboard):
+def register(bot, conn, lock, cfg, keyboard, actions):
     waiting = {}  # کاربر -> (منبع، زمان) برای متن گزارش
     limiter = status.RateLimit(20, 60)
     private = ["private"]
@@ -116,9 +122,40 @@ def register(bot, conn, lock, cfg, keyboard):
         send(m.chat.id, title if rows else f"{title}\nهنوز چیزی نیست.",
              [ui.file_button(conn, i, t) for i, t in rows])
 
+    asking = {}  # مدیر -> (کار، شماره، زمان): پاسخ متنی بعدی
+
+    @bot.message_handler(content_types=["text"], chat_types=private, func=lambda m: m.text in menu.KEYS)
+    def pressed(m):
+        text = m.text
+        waiting.pop(m.from_user.id, None)  # دکمهٔ منو کارِ نیمه‌تمام را لغو می‌کند
+        asking.pop(m.from_user.id, None)
+        if text in menu.ADMIN_KEYS:
+            if not is_admin(m):
+                return None
+            if text == menu.REVIEW:
+                return show_review(m)
+            if text == menu.PANEL:
+                return show_panel(m)
+            with lock:
+                reply = status.report(conn) if text == menu.STATUS else collector.listing(conn)
+            return send(m.chat.id, reply)
+        if text in (menu.NEW, menu.POPULAR, menu.FAVORITES):
+            return show_list(m, {menu.NEW: "new", menu.POPULAR: "popular", menu.FAVORITES: "favorites"}[text])
+        if text == menu.MORE:
+            return send(m.chat.id, "☰ بیشتر", [("🔥 محبوب‌ها", "more:popular"), ("📨 درخواست منبع", "more:request"),
+                                               ("💎 اشتراک", "more:plans"), ("❓ راهنما", "more:help")])
+        if text == menu.PLANS:
+            return show_plans(m)
+        if text == menu.REQUEST:
+            waiting[m.from_user.id] = (None, time.time())
+            return send(m.chat.id, "📨 چه منبعی لازم دارید؟ در یک پیام بنویسید.")
+        return actions[text](m)
+
     @bot.message_handler(commands=["new", "popular", "favorites"], chat_types=private)
     def lists(m):
-        name = m.text.split()[0][1:].split("@")[0]
+        show_list(m, m.text.split()[0][1:].split("@")[0])
+
+    def show_list(m, name):
         with lock:
             rows = (library.newest(conn) if name == "new" else library.popular(conn) if name == "popular"
                     else library.favorites(conn, m.from_user.id))
@@ -143,6 +180,52 @@ def register(bot, conn, lock, cfg, keyboard):
         text = "طرح‌های اشتراک:" if rows else "هنوز طرحی تعریف نشده است."
         send(m.chat.id, f"{text}\n\nسفارش‌های شما:\n{mine}",
              [(f"{title} — {days} روز — {price:,}", f"buy:{code}") for code, days, price, title in rows])
+
+    def ask_university(chat_id, user_id, source_id):
+        asking[user_id] = ("uni", source_id, time.time())
+        send(chat_id, "🎓 این منبع برای کدام دانشگاه است؟ نامش را بفرستید (مثلاً: تهران). «-» یعنی مشخص نیست.")
+
+    def answering(m):
+        entry = asking.get(m.from_user.id)
+        return bool(entry and time.time() - entry[2] < REPORT_WAIT and m.text and not m.text.startswith("/")
+                    and is_admin(m))
+
+    @bot.message_handler(content_types=["text"], chat_types=private, func=answering)
+    def take_answer(m):
+        what, number, _ = asking.pop(m.from_user.id)
+        if m.text.strip() == "-":
+            return send(m.chat.id, "باشد.")
+        try:
+            with lock:
+                if what == "uni":
+                    reply = f"✅ دانشگاه {organize.set_university(conn, m.from_user.id, number, m.text)} ثبت شد."
+                else:
+                    name = " ".join(links.clean(m.text).split())[:200]
+                    if not name:
+                        raise ValueError("نام خالی است")
+                    catalog._update(conn, m.from_user.id, number, "title", name)
+                    reply = "✅ نام عوض شد."
+        except (LookupError, ValueError) as error:
+            reply = f"⚠️ {error}"
+        send(m.chat.id, reply)
+
+    @bot.message_handler(commands=["sourceuni"], chat_types=private, func=is_admin)
+    def source_university(m):
+        try:
+            _, number, name = m.text.split(maxsplit=2)
+            with lock:
+                reply = f"✅ دانشگاه {organize.set_university(conn, m.from_user.id, int(number), name)} ثبت شد."
+        except ValueError:
+            reply = "مثال: /sourceuni 1 تهران"
+        except LookupError as error:
+            reply = f"⚠️ {error}"
+        send(m.chat.id, reply)
+
+    @bot.message_handler(commands=["review"], chat_types=private, func=is_admin)
+    def show_review(m):
+        with lock:
+            view = review.home(conn, m.from_user.id)
+        send(m.chat.id, *view)
 
     @bot.message_handler(commands=["panel"], chat_types=private, func=is_admin)
     def show_panel(m):
@@ -181,8 +264,8 @@ def register(bot, conn, lock, cfg, keyboard):
         rid = waiting.pop(m.from_user.id)[0]
         try:
             with lock:
-                number = library.report(conn, m.from_user.id, "problem", m.text, rid)
-            send(m.chat.id, f"✅ گزارش {number} ثبت شد.")
+                number = library.report(conn, m.from_user.id, "problem" if rid else "request", m.text, rid)
+            send(m.chat.id, f"✅ ثبت شد. شمارهٔ پیگیری: {number}")
         except (LookupError, ValueError) as error:
             send(m.chat.id, f"⚠️ {error}")
 
@@ -195,9 +278,21 @@ def register(bot, conn, lock, cfg, keyboard):
         kind, *rest = c.data.split(":")
         user, chat, note, view = c.from_user.id, c.message.chat.id, None, None
         try:
-            if kind in ADMIN_CALLBACKS and user not in cfg.admin_ids:
+            if kind == "more":
+                asking.pop(user, None)
+                m = SimpleNamespace(chat=c.message.chat, from_user=c.from_user)
+                if rest[0] == "popular":
+                    show_list(m, "popular")
+                elif rest[0] == "plans":
+                    show_plans(m)
+                elif rest[0] == "help":
+                    actions[menu.HELP](m)
+                else:
+                    waiting[user] = (None, time.time())
+                    send(chat, "📨 چه منبعی لازم دارید؟ در یک پیام بنویسید.")
+            elif kind in ADMIN_CALLBACKS and user not in cfg.admin_ids:
                 note = "فقط مدیر."
-            elif not limiter.allow(user):
+            elif user not in cfg.admin_ids and not limiter.allow(user):
                 note = "کمی صبر کنید."
             else:
                 with lock:
@@ -218,6 +313,12 @@ def register(bot, conn, lock, cfg, keyboard):
                         number = billing.order(conn, user, rest[0])
                         how = cfg.payment_note or "راه پرداخت را از مدیر بپرسید."
                         send(chat, f"سفارش {number} ثبت شد.\n{how}\nاشتراک پس از تأیید مدیر فعال می‌شود.")
+                    elif kind == "rv":
+                        if rest[0] == "name":
+                            asking[user] = ("name", int(rest[1]), time.time())
+                            send(chat, "نام تازه را بفرستید. «-» یعنی انصراف.")
+                        else:
+                            view = review.action(conn, user, rest)
                     elif kind == "mta":
                         view = suggestions(conn, int(rest[0]))
                     elif kind == "mtk":
@@ -242,3 +343,5 @@ def register(bot, conn, lock, cfg, keyboard):
         except Exception as error:
             log.info("callback: %s", redact(error))
         bot.answer_callback_query(c.id, note, show_alert=bool(note))
+
+    return ask_university

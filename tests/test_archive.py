@@ -68,6 +68,30 @@ class ArchiveTests(unittest.TestCase):
         sha = self.conn.execute("SELECT sha256 FROM resources").fetchone()[0]
         self.assertEqual(sha, hashlib.sha256(DATA).hexdigest())
 
+    def test_flood_wait_stops_all_sending_until_it_ends(self):
+        class FloodWaitError(Exception):
+            seconds = 85
+
+        calls = []
+
+        async def flooded(chat, text, **_):
+            calls.append(chat)
+            raise FloodWaitError()
+
+        self.client.send_message = flooded
+        now = [1000]
+        round_ = lambda hold: asyncio.run(archive.send_round(
+            self.conn, self.client, PRIMARY, BACKUP, hold, lambda: now[0]))
+        hold = round_(0)
+        self.assertEqual(hold, 1086)
+        for now[0] in (1011, 1050, 1085):
+            self.assertEqual(round_(hold), hold)
+        self.assertEqual(len(calls), 1)
+        del self.client.send_message
+        now[0] = 1086
+        self.assertEqual(round_(hold), 0)
+        self.assertEqual(self.conn.execute("SELECT state FROM ingestion_jobs").fetchone()[0], "VERIFIED")
+
     def test_adopts_unrecorded_copy(self):
         uid = self.conn.execute("SELECT uuid FROM resources").fetchone()[0]
         self.client.add(BACKUP, f"swmc:{uid}", NS(size=len(DATA)))

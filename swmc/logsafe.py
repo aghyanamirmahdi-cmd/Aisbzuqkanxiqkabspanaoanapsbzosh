@@ -4,7 +4,7 @@ import re
 
 _TOKEN = re.compile(r"[0-9]{5,}:[A-Za-z0-9_-]{20,}")
 
-_KEY = re.compile(r"sk-ant-[A-Za-z0-9_-]+")
+_KEY = re.compile(r"sk-[A-Za-z0-9_-]{8,}")
 
 
 _secrets = set()

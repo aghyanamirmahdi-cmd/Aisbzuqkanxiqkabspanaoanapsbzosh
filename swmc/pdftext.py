@@ -22,6 +22,15 @@ def _words(pdf_bytes):
             page.flush_cache()
 
 
+def head(pdf_bytes, pages=2) -> str:
+    """متن صفحه‌های اول، برای شناختن استاد و موضوع."""
+    import pdfplumber
+
+    with pdfplumber.open(io.BytesIO(pdf_bytes)) as pdf:
+        text = "\n".join(page.extract_text() or "" for page in pdf.pages[:pages])
+    return unicodedata.normalize("NFKC", text)[:6000]
+
+
 def keywords(pdf_bytes, top=30) -> str:
     words = list(_words(pdf_bytes))
     if not words:  # اسکن تصویری
