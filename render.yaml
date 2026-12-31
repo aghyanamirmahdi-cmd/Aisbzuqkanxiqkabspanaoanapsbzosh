@@ -10,7 +10,7 @@ services:
       - key: PYTHON_VERSION
         value: 3.12.3
       - key: BACKUP_INTERVAL_MIN
-        value: "5"
+        value: "1"
       - key: STARTUP_DELAY
         value: "120"
       - key: BOT_TOKEN

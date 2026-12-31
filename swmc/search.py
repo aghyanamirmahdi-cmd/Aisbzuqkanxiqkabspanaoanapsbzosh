@@ -1,12 +1,12 @@
 """جست‌وجوی FTS5 فارسی/انگلیسی، مرتب بر اساس ربط، فقط در منابع قابل‌مشاهده."""
 import hashlib
 
-from . import catalog, lexicon
+from . import catalog, lexicon, media
 from .search_norm import norm
 
 KINDS = {"pdf": ("📕 PDF", (".pdf",)),
          "slide": ("📊 اسلاید", (".ppt", ".pptx", ".odp", ".key")),
-         "audio": ("🎧 صوت", (".mp3", ".m4a", ".ogg", ".wav", ".opus"))}
+         "audio": ("🎧 صوت", media.AUDIO_EXT)}
 
 
 def _subtree(conn, folder) -> set:

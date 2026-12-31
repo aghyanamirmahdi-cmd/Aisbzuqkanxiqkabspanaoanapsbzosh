@@ -30,12 +30,15 @@ def hide(conn) -> int:
 def _ours(text, uid) -> bool:
     """کپی فایل، مانیفست، پیش‌نمایش یا رویدادِ همین منبع."""
     head = text.split("\n", 1)[0]
-    if head in (f"swmc:{uid}", f"swmc-manifest:{uid}") or head.startswith(f"swmc-preview:{uid}:"):
+    if head == f"swmc:{uid}" or head.startswith(f"swmc-preview:{uid}:"):
         return True
-    if not text.startswith(events.PREFIX):
+    marker, payload = events.parse(text) or ("", "")
+    if marker == f"swmc-manifest:{uid}":
+        return True
+    if marker != events.PREFIX.strip():
         return False
     try:
-        return json.loads(text[len(events.PREFIX):]).get("target") == uid
+        return json.loads(payload).get("target") == uid
     except ValueError:
         return False
 

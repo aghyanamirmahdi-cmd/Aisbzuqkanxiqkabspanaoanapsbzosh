@@ -208,7 +208,7 @@ class RebuildTests(Base):
 
         asyncio.run(events.publish(self.conn, Sink(), [BACKUP], 100))
         for i in (old, rid):
-            text = archive.manifest(self.conn, i, "backup", i)
+            text, _ = archive.manifest(self.conn, i, "backup", i)
             sent.append(NS(id=len(sent) + 1, message=text, out=True))
 
         class History:

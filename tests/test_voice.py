@@ -84,6 +84,59 @@ class VoiceTests(unittest.TestCase):
         self.assertIn("گلومرولونفریت", found)
 
 
+class ApiTests(unittest.TestCase):
+    def setUp(self):
+        VoiceTests.setUp(self)
+        self.real, voice.HAS_KEY = voice.transcribe.text, True
+
+    def tearDown(self):
+        voice.transcribe.text, voice.HAS_KEY = self.real, False
+        VoiceTests.tearDown(self)
+
+    def run_voice(self, client, answer):
+        def fake(*_):
+            if isinstance(answer, Exception):
+                raise answer
+            return answer
+
+        def cut(source, target, *_):
+            open(target, "wb").close()
+
+        voice.cut_middle, voice.transcribe.text = cut, fake
+        asyncio.run(voice.process(self.conn, client, self.rid, no_sleep, api=("k", "u")))
+        return self.conn.execute("SELECT status,note FROM voice_jobs").fetchone()
+
+    def test_api_needs_no_bot(self):
+        client = FakeClient({})
+        status, note = self.run_voice(client, TRANSCRIPT)
+        self.assertEqual((status, client.sent), ("done", []))
+        self.assertIn("کلیه", note)
+
+    def test_outage_keeps_the_file_waiting(self):
+        with self.assertRaises(voice.ApiDown):
+            self.run_voice(FakeClient({}), ConnectionError("down"))
+        self.assertEqual(voice.waiting_count(self.conn), 1)
+        self.assertIsNone(self.conn.execute("SELECT * FROM voice_jobs").fetchone())
+
+    def test_bots_take_over_when_api_fails(self):
+        voice.command(self.conn, 1, ["@text_bot"])
+        client = FakeClient({"@text_bot": [(TRANSCRIPT, 10)]})
+        self.assertEqual(self.run_voice(client, ConnectionError("down"))[0], "done")
+        self.assertEqual(client.sent, ["@text_bot"])
+
+    def test_audio_sent_as_plain_file_is_found(self):
+        with self.conn:
+            self.conn.execute("UPDATE resources SET mime_type='application/octet-stream', file_name='a.AMR'")
+        self.assertEqual(voice.next_resource(self.conn, 0), self.rid)
+
+    def test_request_shape(self):
+        seen = []
+        self.assertEqual(self.real("k", "https://x/v1/", "whisper-1", b"abc",
+                                   lambda r: seen.append(r) or {"text": " سلام "}), "سلام")
+        self.assertEqual(seen[0].full_url, "https://x/v1/audio/transcriptions")
+        self.assertIn(b"abc", seen[0].data)
+
+
 class ParallelTests(unittest.TestCase):
     setUp, tearDown = VoiceTests.setUp, VoiceTests.tearDown
 

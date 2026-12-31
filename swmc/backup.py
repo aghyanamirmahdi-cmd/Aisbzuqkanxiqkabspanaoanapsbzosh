@@ -63,12 +63,8 @@ async def send(conn, client, chat_id, now=None):
     name = f"swmc_{int(now)}.db.gz"
     file = io.BytesIO(blob)
     file.name = name
-    message = await client.send_file(chat_id, file, force_document=True,
+    message = await client.send_file(chat_id, file, force_document=True, silent=True,
                                      caption=f"{HEADER}\nschema={db.version(conn)}\nsha256={digest}")
-    try:  # پین فقط نشانهٔ آخرین نسخهٔ موفق است؛ بازیابی به آن متکی نیست و قبلی‌ها پاک نمی‌شوند
-        await client.pin_message(chat_id, message, notify=False)
-    except Exception as error:
-        log.warning("pin: %s", type(error).__name__)
     with conn:
         conn.execute("INSERT INTO backup_runs(created_at,file_name,sha256,chat_id,message_id) VALUES(?,?,?,?,?)",
                      (str(now), name, digest, chat_id, message.id))
@@ -191,8 +187,14 @@ async def send_if_changed(conn, client, chat_id, interval_sec, state, now=None):
     saved = conn.execute("SELECT value FROM settings WHERE key='backup_interval_min'").fetchone()
     if saved and interval_sec:  # صفر یعنی بکاپ فوری هنگام خاموشی
         interval_sec = int(saved[0]) * 60
+    if interval_sec and now < state.get("hold", 0):  # FloodWait؛ بکاپ هنگام خاموشی همیشه امتحان می‌شود
+        return None
     if mark != state.get("mark") and now - state.get("at", 0) >= interval_sec:
-        sent = await send(conn, client, chat_id, now)
+        try:
+            sent = await send(conn, client, chat_id, now)
+        except Exception as error:
+            state["hold"] = now + getattr(error, "seconds", 0) + 1
+            raise
         state.update(mark=mark, at=now)
         return sent
 

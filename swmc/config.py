@@ -19,7 +19,7 @@ class Config:
     api_id: int = None
     api_hash: str = field(default="", repr=False)
     session_path: str = "data/archive.session"
-    backup_interval_min: int = 180
+    backup_interval_min: int = 1
     ai_key: str = field(default="", repr=False)
     ai_model: str = "gpt-5-nano"
     ai_url: str = "https://api.gapgpt.ir/v1"
@@ -53,9 +53,9 @@ def load(env=None) -> Config:
         raise ConfigError("API_ID و API_HASH باید با هم تنظیم شوند")
     if api_id and not (re.fullmatch(r"[0-9]+", api_id) and re.fullmatch(r"[0-9a-f]{32}", api_hash)):
         raise ConfigError("قالب API_ID یا API_HASH نادرست است")
-    interval = env.get("BACKUP_INTERVAL_MIN", "").strip() or "180"
-    if not re.fullmatch(r"[0-9]+", interval) or int(interval) < 5:
-        raise ConfigError("BACKUP_INTERVAL_MIN باید عددی دست‌کم ۵ باشد")
+    interval = env.get("BACKUP_INTERVAL_MIN", "").strip() or "1"
+    if not re.fullmatch(r"[0-9]+", interval) or int(interval) < 1:
+        raise ConfigError("BACKUP_INTERVAL_MIN باید عددی دست‌کم ۱ باشد")
     limit = env.get("FREE_DAILY_LIMIT", "").strip() or "0"
     if not re.fullmatch(r"[0-9]{1,4}", limit):
         raise ConfigError("FREE_DAILY_LIMIT باید عدد باشد")

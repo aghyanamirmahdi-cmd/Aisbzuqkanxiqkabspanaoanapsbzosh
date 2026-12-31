@@ -16,11 +16,12 @@ async def collect(client, chats):
         try:
             async for m in client.iter_messages(chat, limit=None, reverse=True):
                 text = m.message or ""
-                if not m.out or not text.startswith(("swmc-event:", "swmc-manifest:")):
+                parsed = events.parse(text)
+                if not m.out or not parsed:
                     continue
                 try:
-                    data = json.loads(text.split("\n", 1)[1])
-                    if text.startswith(events.PREFIX):
+                    data = json.loads(parsed[1])
+                    if parsed[0] == events.PREFIX.strip():
                         key = json.dumps(data, sort_keys=True, ensure_ascii=False)
                         entry = found.setdefault(key, (data, {}))
                         entry[1][chat] = m.id

@@ -83,6 +83,24 @@ def set_premium(conn, actor, resource_id, value: bool):
     _update(conn, actor, resource_id, "premium", int(value))
 
 
+def repair_keywords_once(conn, fix) -> int:
+    """یک بار: کلیدواژه‌های PDF که برعکس ذخیره شده‌اند؛ آن منابع دوباره دسته‌بندی می‌شوند."""
+    if conn.execute("SELECT 1 FROM settings WHERE key='keywords_repaired'").fetchone():
+        return 0
+    changed = 0
+    for rid, old in conn.execute("SELECT id,keywords FROM resources WHERE keywords!='' AND deleted_at IS NULL "
+                                 "AND mime_type='application/pdf'").fetchall():
+        new = fix(old)
+        if new != old:
+            _update(conn, 0, rid, "keywords", new)
+            with conn:
+                conn.execute("DELETE FROM enrich WHERE resource_id=?", (rid,))
+            changed += 1
+    with conn:
+        conn.execute("INSERT OR REPLACE INTO settings VALUES('keywords_repaired','1')")
+    return changed
+
+
 # پوشه‌های درسی پیش‌فرض برای /addfolders؛ نام‌ها باید در واژه‌نامه شناخته شوند
 SUBJECTS = ("آناتومی", "فیزیولوژی", "بیوشیمی", "بافت شناسی", "جنین شناسی", "ژنتیک", "میکروب شناسی", "ویروس شناسی",
             "انگل شناسی", "قارچ شناسی", "ایمنی شناسی", "پاتولوژی", "فارماکولوژی", "آمار", "قلب", "تنفس", "گوارش",

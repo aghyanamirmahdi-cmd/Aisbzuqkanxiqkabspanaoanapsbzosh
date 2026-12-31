@@ -11,7 +11,7 @@ class FakeClient:
     def __init__(self):
         self.messages = []
 
-    async def send_file(self, chat, file, caption, force_document):
+    async def send_file(self, chat, file, caption, force_document, silent=False):
         message = NS(id=len(self.messages) + 1, message=caption, out=True, file=True, blob=file.getvalue())
         self.messages.append(message)
         return message
@@ -62,6 +62,24 @@ class BackupTests(unittest.TestCase):
         run(1100)  # هنوز زود است
         run(2000)
         self.assertEqual(len(self.client.messages), 2)
+
+    def test_flood_wait_is_respected(self):
+        class FloodWaitError(Exception):
+            seconds = 100
+
+        calls = []
+
+        async def flooded(*_, **__):
+            calls.append(1)
+            raise FloodWaitError()
+
+        self.client.send_file, state = flooded, {}
+        catalog.add_folder(self.conn, 1, "a")
+        run = lambda now: asyncio.run(backup.send_if_changed(self.conn, self.client, -1, 60, state, now=now))
+        with self.assertRaises(FloodWaitError):
+            run(1000)
+        run(1060)
+        self.assertEqual(len(calls), 1)
 
     def test_restore_skips_damaged_and_protects_data(self):
         catalog.add_folder(self.conn, 1, "آناتومی")

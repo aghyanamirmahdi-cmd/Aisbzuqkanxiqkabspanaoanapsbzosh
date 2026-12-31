@@ -8,7 +8,7 @@ import os
 import tempfile
 import time
 
-from . import backup, catalog, classify, collector, db, events, integrity, links, novideo, organize, pdftext, preview, selftest, tags, tg_user, voice
+from . import backup, catalog, classify, collector, db, events, integrity, links, novideo, organize, pdftext, preview, rewrite, selftest, tags, tg_user, voice
 from .logsafe import redact
 
 log = logging.getLogger("swmc.archive")
@@ -33,7 +33,7 @@ def _state(conn, job_id, state):
 async def _find(client, chat_id, marker):
     async for message in client.iter_messages(chat_id, limit=SCAN):
         text = message.message or ""
-        if text == marker or text.startswith(marker + "\n"):
+        if text == marker or text.startswith(marker + "\n") or (events.parse(text) or ("",))[0] == marker:
             return message
     return None
 
@@ -47,7 +47,7 @@ async def _file_message(client, chat_id, message_id, size):
     return message
 
 
-def manifest(conn, rid, role, message_id) -> str:
+def manifest(conn, rid, role, message_id) -> tuple:
     cur = conn.execute("SELECT * FROM resources WHERE id=?", (rid,))
     r = dict(zip([c[0] for c in cur.description], cur.fetchone()))
     path, node_id = [], r["node_id"]
@@ -58,7 +58,8 @@ def manifest(conn, rid, role, message_id) -> str:
             "file_message_id": message_id, "title": r["title"], "category_path": path,
             **{k: r[k] for k in ("file_name", "mime_type", "size_bytes", "sha256",
                                  "rights_status", "created_at")}}
-    return f"swmc-manifest:{r['uuid']}\n" + json.dumps(data, ensure_ascii=False)
+    header = f"📄 {r['title'][:100]}" + (f"\n📁 {' › '.join(path)}" if path else "")
+    return events.compose(header, f"swmc-manifest:{r['uuid']}", json.dumps(data, ensure_ascii=False))
 
 
 async def _rename(conn, client, rid, chat, source):
@@ -135,9 +136,10 @@ async def process(conn, client, job_id, rid, backup_chat):
     for role in ("primary", "backup"):
         chat, message_id, manifest_id = _object(conn, rid, role)
         if manifest_id is None:
-            text = manifest(conn, rid, role, message_id)
+            text, entities = manifest(conn, rid, role, message_id)
             sent = await _find(client, chat, f"swmc-manifest:{uid}") \
-                or await client.send_message(chat, text, reply_to=message_id, parse_mode=None, link_preview=False)
+                or await client.send_message(chat, text, reply_to=message_id, formatting_entities=entities,
+                                               parse_mode=None, link_preview=False, silent=True)
             with conn:
                 conn.execute("UPDATE archive_objects SET manifest_message_id=? WHERE resource_id=? AND role=?",
                              (sent.id, rid, role))
@@ -195,6 +197,35 @@ async def send_round(conn, client, primary, backup_chat, hold, clock=time.time):
     return clock() + wait + 1 if wait else 0
 
 
+async def rewrite_round(conn, client, chats, hold, clock=time.time):
+    if clock() < hold:
+        return hold
+    try:
+        await rewrite.step(conn, client, chats)
+    except Exception as error:
+        log.warning("rewrite: %s", redact(error))
+        return clock() + getattr(error, "seconds", 60) + 1
+    return 0
+
+
+async def until_stopped(work, stop, finish, tick=0.2):
+    """work تا رسیدن فرمان توقف اجرا می‌شود؛ کارِ نیمه‌تمام لغو و سپس finish اجرا می‌شود.
+
+    هر گام از دیتابیس و نشانهٔ پیام‌ها ازسرگرفته می‌شود، پس لغو کردن چیزی را خراب نمی‌کند.
+    """
+    task = asyncio.create_task(work)
+    while not task.done() and not stop.is_set():
+        await asyncio.wait([task], timeout=tick)
+    if task.done():
+        return task.result()
+    task.cancel()
+    try:
+        await task
+    except asyncio.CancelledError:
+        pass
+    await finish()
+
+
 STOP = threading.Event()  # خاموش شدن سرور: آخرین بکاپ و خروج
 
 
@@ -207,7 +238,9 @@ async def _serve(cfg):
         return
     await tg_user.with_flood_wait(client.get_dialogs)
     chats = {k: v for k, v in cfg.chats.items()}
-    resume_at, send_at, scanned, saved = 0, 0, {}, {}
+    resume_at, send_at, edit_at, scanned, saved = 0, 0, 0, {}, {}
+    background = []
+    archives = [chats["ARCHIVE_PRIMARY_CHAT_ID"], chats["ARCHIVE_BACKUP_CHAT_ID"]]
     async def purge():
         try:
             await novideo.purge(conn, client, [chats["ARCHIVE_PRIMARY_CHAT_ID"], chats["ARCHIVE_BACKUP_CHAT_ID"]],
@@ -216,46 +249,67 @@ async def _serve(cfg):
             log.warning("video purge: %s", redact(error))
         return time.time() + 600
 
-    purge_at = await purge()
-    listener = asyncio.create_task(voice.run_forever(conn, client))
-    organizer = asyncio.create_task(organize.run_forever(
-        conn, client, cfg.chats["ARCHIVE_BACKUP_CHAT_ID"],
-        ai=(cfg.ai_key, cfg.ai_model, cfg.ai_url) if cfg.ai_key else None,
-        notify=organize.notifier(cfg.bot_token, cfg.admin_ids)))
-    while True:
-        if time.time() >= purge_at:  # اگر چیزی پاک‌نشده مانده باشد (یا از بازیابی برگشته باشد)
-            purge_at = await purge()
-        await selftest.serve_requests(conn, client, chats)
-        await preview.serve(conn, client)
-        if time.time() >= resume_at:
-            try:
-                await collector.collect(conn, client, cfg.chats["ARCHIVE_PRIMARY_CHAT_ID"], scanned)
-            except Exception as error:  # FloodWait
-                resume_at = time.time() + getattr(error, "seconds", 60)
-                log.warning("collector: %s", redact(error))
-        send_at = await send_round(conn, client, cfg.chats["ARCHIVE_PRIMARY_CHAT_ID"],
-                                   cfg.chats["ARCHIVE_BACKUP_CHAT_ID"], send_at)
-        try:
-            await integrity.serve(conn, client)
-        except Exception as error:
-            log.warning("integrity: %s", redact(error))
-        try:
-            await backup.send_if_changed(conn, client, cfg.chats["BACKUP_CHAT_ID"], cfg.backup_interval_min * 60, saved)
-        except Exception as error:
-            log.error("backup: %s", redact(error))
-        for _ in range(10):  # پیش‌نمایش منتظر دور بعدی نماند
-            if STOP.is_set():
-                listener.cancel()
-                organizer.cancel()
-                await backup.send_if_changed(conn, client, cfg.chats["BACKUP_CHAT_ID"], 0, saved)
-                await client.disconnect()
-                return
+    async def work():
+        nonlocal resume_at, send_at, edit_at
+        purge_at = await purge()
+        background.append(asyncio.create_task(voice.run_forever(
+            conn, client, api=(cfg.ai_key, cfg.ai_url) if cfg.ai_key else None)))
+        background.append(asyncio.create_task(organize.run_forever(
+            conn, client, cfg.chats["ARCHIVE_BACKUP_CHAT_ID"],
+            ai=(cfg.ai_key, cfg.ai_model, cfg.ai_url) if cfg.ai_key else None,
+            notify=organize.notifier(cfg.bot_token, cfg.admin_ids))))
+        while True:
+            if time.time() >= purge_at:  # اگر چیزی پاک‌نشده مانده باشد (یا از بازیابی برگشته باشد)
+                purge_at = await purge()
+            await selftest.serve_requests(conn, client, chats)
             await preview.serve(conn, client)
-            await asyncio.sleep(1)
+            if time.time() >= resume_at:
+                try:
+                    await collector.collect(conn, client, cfg.chats["ARCHIVE_PRIMARY_CHAT_ID"], scanned)
+                except Exception as error:  # FloodWait
+                    resume_at = time.time() + getattr(error, "seconds", 60)
+                    log.warning("collector: %s", redact(error))
+            send_at = await send_round(conn, client, cfg.chats["ARCHIVE_PRIMARY_CHAT_ID"],
+                                       cfg.chats["ARCHIVE_BACKUP_CHAT_ID"], send_at)
+            edit_at = await rewrite_round(conn, client, archives, edit_at)
+            try:
+                await integrity.serve(conn, client)
+            except Exception as error:
+                log.warning("integrity: %s", redact(error))
+            try:
+                await backup.send_if_changed(conn, client, cfg.chats["BACKUP_CHAT_ID"], cfg.backup_interval_min * 60, saved)
+            except Exception as error:
+                log.error("backup: %s", redact(error))
+            for _ in range(10):  # پیش‌نمایش منتظر دور بعدی نماند
+                await preview.serve(conn, client)
+                await asyncio.sleep(1)
 
+    async def cancel_background():
+        for task in background:
+            task.cancel()
+        await asyncio.gather(*background, return_exceptions=True)
 
-def serve(cfg):
+    async def finish():
+        await cancel_background()
+        await backup.send_if_changed(conn, client, cfg.chats["BACKUP_CHAT_ID"], 0, saved)
+
     try:
-        asyncio.run(_serve(cfg))
-    except Exception as error:
-        log.error("worker آرشیو متوقف شد: %s", redact(error))
+        await until_stopped(work(), STOP, finish)
+    finally:
+        await cancel_background()
+        await client.disconnect()
+        conn.close()
+
+
+def serve(cfg, retry=30):
+    """اگر Worker با خطایی بیفتد (قطعی شبکه و مانند آن) خودش دوباره بالا می‌آید."""
+    delay = retry
+    while not STOP.is_set():
+        started = time.monotonic()
+        try:
+            asyncio.run(_serve(cfg))
+            return  # توقف عادی یا اکانتِ واردنشده
+        except Exception as error:
+            log.error("worker آرشیو متوقف شد؛ دوباره راه می‌افتد: %s", redact(error))
+        delay = retry if time.monotonic() - started > 600 else min(delay * 2, 900)
+        STOP.wait(delay)

@@ -5,19 +5,21 @@ import os
 import re
 import signal
 import sqlite3
+import tempfile
 import threading
 import time
 
 import telebot
 from dotenv import load_dotenv
 
-from . import api, archive, backup, cloud, catalog, classify, collector, config, db, extra, health, ingest, lexicon, library, links, login, logsafe, media, menu, novideo, perms, premium, preview, release, selftest, status, tags, ui, organize, voice
+from . import api, archive, backup, cloud, catalog, classify, collector, config, db, extra, health, ingest, lexicon, library, links, login, logsafe, media, menu, novideo, pdftext, perms, premium, preview, release, rewrite, selftest, status, tags, transcribe, ui, organize, voice
 
 log = logging.getLogger("swmc")
 
 
 def build_bot(cfg, conn, worker=None):
     release.refresh(conn)
+    voice.HAS_KEY = bool(cfg.ai_key)
     bot = telebot.TeleBot(cfg.bot_token)
     lock = threading.Lock()
     limiter = status.RateLimit()
@@ -80,6 +82,8 @@ def build_bot(cfg, conn, worker=None):
         if m.from_user.id in cfg.admin_ids:
             with lock:
                 text = health.report(health.check(conn, cfg)) + f"\n🧬 نسخهٔ کد: {release._code()}"
+                archives = [cfg.chats["ARCHIVE_PRIMARY_CHAT_ID"], cfg.chats["ARCHIVE_BACKUP_CHAT_ID"]]
+                text += f"\n📝 پیام قدیمیِ در صف بازنویسی: {rewrite.left(conn, archives)}"
             bot.send_message(m.chat.id, text)
 
     @bot.message_handler(commands=["aimodels", "aimodel", "aitest", "airead"], chat_types=["private"],
@@ -567,6 +571,37 @@ def build_bot(cfg, conn, worker=None):
             reply = f"⚠️ {error}"
         bot.send_message(m.chat.id, reply[:4000])
 
+    @bot.message_handler(commands=["aivoice"], chat_types=["private"], func=is_admin)
+    def ai_voice(m):
+        args = m.text.split()[1:]
+        try:
+            if args != ["test"]:
+                with lock:
+                    reply = voice.api_command(conn, m.from_user.id, args)
+                return bot.send_message(m.chat.id, reply)
+            source = getattr(m, "reply_to_message", None)
+            item = source and (source.voice or source.audio or source.document)
+            if not cfg.ai_key or not item:
+                return bot.send_message(m.chat.id, "کلید را تنظیم کنید و /aivoice test را روی یک ویس ریپلای کنید.")
+            if (item.file_size or 0) > 20 * 1024 * 1024:
+                return bot.send_message(m.chat.id, "برای آزمایش، فایل زیر ۲۰ مگابایت بفرستید.")
+            bot.send_message(m.chat.id, "⏳ در حال تبدیل…")
+            with lock:
+                model, seconds = voice.api_model(conn), voice.clip_seconds(conn)
+            with tempfile.TemporaryDirectory() as folder:
+                raw, clip = os.path.join(folder, "source"), os.path.join(folder, "clip.mp3")
+                with open(raw, "wb") as file:
+                    file.write(bot.download_file(bot.get_file(item.file_id).file_path))
+                voice.cut_middle(raw, clip, seconds)
+                with open(clip, "rb") as file:
+                    text = transcribe.text(cfg.ai_key, cfg.ai_url, model, file.read())
+            reply = f"✅ {model}:\n{text}" if text else "⚠️ متنی برنگشت."
+        except (IndexError, ValueError) as error:
+            reply = f"⚠️ {error}"
+        except Exception as error:
+            reply = f"❌ {type(error).__name__}: {logsafe.redact(error)[:300]}"
+        bot.send_message(m.chat.id, reply[:4000])
+
     @bot.message_handler(commands=["apiclient", "apiclients", "apirevoke"], chat_types=["private"], func=is_admin)
     def api_command(m):
         command, *args = m.text.split()
@@ -628,6 +663,8 @@ def run():
     db.migrate(conn)
     links.clean_existing(conn)
     catalog.default_rights_once(conn)
+    known = {word for term in lexicon.index(conn) for word in term.split()}
+    catalog.repair_keywords_once(conn, lambda value: pdftext.repair(value, known))
     novideo.hide(conn)  # حذف کامل از آرشیو را Worker انجام می‌دهد
     log.info("version: %s", release._code())
     log.info("health: %s", health.check(conn, cfg))

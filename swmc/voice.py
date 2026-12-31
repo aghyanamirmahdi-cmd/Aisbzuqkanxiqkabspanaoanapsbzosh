@@ -1,6 +1,7 @@
 """تشخیص درسِ ویس: یک تکه از وسط صدا با اکانت آرشیو برای ربات تبدیل‌به‌متن فرستاده می‌شود.
 
-فقط همان تکه برای رباتی که مدیر تنظیم کرده فرستاده می‌شود. متن کامل ذخیره نمی‌شود؛
+اگر کلید هوش مصنوعی تنظیم باشد، تکه برای سرویس تبدیل گفتار فرستاده می‌شود (/aivoice off خاموشش می‌کند)
+و ربات‌های تلگرامی پشتیبان‌اند. فقط همان تکه بیرون می‌رود. متن کامل ذخیره نمی‌شود؛
 فقط واژه‌های شناخته‌شدهٔ واژه‌نامه به کلیدواژه‌های منبع اضافه می‌شوند. چیزی خودکار منتشر نمی‌شود.
 """
 import asyncio
@@ -13,7 +14,7 @@ import tempfile
 import time
 from collections import Counter
 
-from . import catalog, classify, lexicon, tags
+from . import catalog, classify, lexicon, media, tags, transcribe
 from .logsafe import redact
 
 log = logging.getLogger("swmc.voice")
@@ -31,6 +32,12 @@ REST = 60  # استراحت اضافهٔ رباتی که جواب نداد؛ پ�
 WORKERS = 3  # بیشترین ویسِ هم‌زمان
 TICK = 3
 TRIES = 3
+API_PAUSE = 600  # ثانیه؛ وقتی سرویس در دسترس نیست
+HAS_KEY = False  # main هنگام شروع تنظیم می‌کند
+
+
+class ApiDown(Exception):
+    seconds = API_PAUSE
 
 
 class Pacer:
@@ -81,6 +88,34 @@ def bot_gap(conn) -> int:
     return int(_get(conn, "voice_gap", str(BOT_GAP)))
 
 
+def api_on(conn) -> bool:
+    return HAS_KEY and _get(conn, "voice_api") != "off"
+
+
+def api_model(conn) -> str:
+    return _get(conn, "voice_model") or transcribe.MODEL
+
+
+def api_command(conn, actor, args) -> str:
+    """/aivoice [on | off | model نام]"""
+    if args[:1] in (["on"], ["off"]):
+        _set(conn, actor, "voice_api", args[0])
+    elif args[:1] == ["model"]:
+        _set(conn, actor, "voice_model", args[1])
+    elif args:
+        raise ValueError("دستور: /aivoice on | off | model نام")
+    state = "روشن" if api_on(conn) else "خاموش" if HAS_KEY else "کلید GAPGPT_API_KEY تنظیم نشده"
+    error = _get(conn, "voice_api_error")
+    return "\n".join([f"تبدیل ویس با API: {state}", f"مدل: {api_model(conn)}", f"در صف: {waiting_count(conn)}"]
+                     + ([f"آخرین خطا: {error}"] if error else [])
+                     + ["آزمایش: روی یک ویس ریپلای کنید و /aivoice test بزنید."])
+
+
+def _note_error(conn, text):
+    with conn:
+        conn.execute("INSERT OR REPLACE INTO settings VALUES('voice_api_error',?)", (text[:200],))
+
+
 def parse_bot(ref) -> str:
     """@name یا لینک t.me/name؛ نام کاربری ربات‌ها به bot ختم می‌شود."""
     match = re.fullmatch(r"(?:@|(?:https?://)?t\.me/)?([A-Za-z][A-Za-z0-9_]{2,31})/?(?:\?.*)?", ref.strip())
@@ -118,7 +153,9 @@ def command(conn, actor, args) -> str:
 
 _PENDING = ("FROM resources r JOIN archive_objects a ON a.resource_id=r.id AND a.role='primary' "
             "LEFT JOIN voice_jobs v ON v.resource_id=r.id "
-            "WHERE r.deleted_at IS NULL AND r.mime_type LIKE 'audio/%' ")
+            "WHERE r.deleted_at IS NULL AND (lower(COALESCE(r.mime_type,'')) LIKE 'audio/%' OR ("
+            "lower(COALESCE(r.mime_type,'')) NOT LIKE 'video/%' AND ("
+            + " OR ".join(f"lower(r.file_name) LIKE '%{e}'" for e in media.AUDIO_EXT) + "))) ")
 
 
 def next_resource(conn, now, skip=()):
@@ -134,7 +171,7 @@ def waiting_count(conn) -> int:
 
 def pending(conn, rid) -> bool:
     """متنِ این ویس هنوز در راه است."""
-    return bool(bots(conn)) and conn.execute(
+    return bool(bots(conn) or api_on(conn)) and conn.execute(
         f"SELECT 1 {_PENDING} AND r.id=? AND (v.resource_id IS NULL OR v.status='retry')", (rid,)).fetchone() is not None
 
 
@@ -147,16 +184,18 @@ def ffmpeg_path() -> str:
     return imageio_ffmpeg.get_ffmpeg_exe()
 
 
-def cut_middle(source, target, seconds):
+def cut_middle(source, target, seconds, start=None):
     """تکه‌ای به طول seconds از وسط صدا، به صورت OGG/Opus."""
     exe = ffmpeg_path()
     probe = subprocess.run([exe, "-hide_banner", "-i", source], capture_output=True, text=True,
                            errors="replace", timeout=60).stderr
     found = re.search(r"Duration: (\d+):(\d+):(\d+(?:\.\d+)?)", probe)
     length = int(found[1]) * 3600 + int(found[2]) * 60 + float(found[3]) if found else 0
-    start = max(0.0, (length - seconds) / 2)
+    start = max(0.0, (length - seconds) / 2) if start is None else start
+    codec = "libmp3lame" if target.endswith(".mp3") else "libopus"
     subprocess.run([exe, "-nostdin", "-loglevel", "error", "-y", "-ss", f"{start:.2f}", "-i", source,
-                    "-t", str(seconds), "-vn", "-ac", "1", "-c:a", "libopus", "-b:a", "32k", target],
+                    "-t", str(seconds), "-vn", "-ac", "1", "-ar", "16000" if codec == "libmp3lame" else "48000",
+                    "-c:a", codec, "-b:a", "32k", target],
                    check=True, capture_output=True, timeout=300)
 
 
@@ -227,7 +266,24 @@ def apply(conn, rid, text) -> str:
     return ("، ".join(f"{s} {v:.0f}٪" for s, v in percent) or "درس مشخص نشد") + moved
 
 
-async def process(conn, client, rid, sleep=asyncio.sleep, pacer=None):
+async def _by_api(conn, rid, source, folder, api):
+    """وسط فایل، و اگر واژهٔ درسی نداشت ابتدای آن (استاد معمولاً موضوع را اول می‌گوید)."""
+    key, url = api
+    heard = False
+    for number, start in enumerate((None, 0.0)):
+        clip = os.path.join(folder, f"api{number}.mp3")
+        await asyncio.to_thread(cut_middle, source, clip, clip_seconds(conn), start)
+        with open(clip, "rb") as file:
+            data = file.read()
+        text = await asyncio.to_thread(transcribe.text, key, url, api_model(conn), data)
+        _note_error(conn, "")
+        if keywords(text, lexicon.index(conn)):
+            return apply(conn, rid, text)
+        heard = heard or bool(text)
+    return "متن گرفته شد ولی درس مشخص نشد" if heard else ""
+
+
+async def process(conn, client, rid, sleep=asyncio.sleep, pacer=None, api=None):
     pacer = pacer or Pacer()
     tried = conn.execute("SELECT tries FROM voice_jobs WHERE resource_id=?", (rid,)).fetchone()
     tried = tried[0] if tried else 0
@@ -242,8 +298,21 @@ async def process(conn, client, rid, sleep=asyncio.sleep, pacer=None):
         with tempfile.TemporaryDirectory() as folder:
             source, clip = os.path.join(folder, "source"), os.path.join(folder, "clip.ogg")
             await client.download_media(message, file=source)
-            await asyncio.to_thread(cut_middle, source, clip, clip_seconds(conn))
-            left = bots(conn)  # اگر یکی جواب نداد، ربات بعدی
+            if api and api_on(conn):
+                try:
+                    note = await _by_api(conn, rid, source, folder, api)
+                    if note:
+                        return _record(conn, rid, "done", note)
+                except Exception as error:
+                    log.warning("voice api %s: %s", rid, redact(error))
+                    _note_error(conn, redact(f"{type(error).__name__}: {error}"))
+                    if not bots(conn):  # خرابی سرویس نوبت‌های فایل را نمی‌سوزاند
+                        if transcribe.unavailable(error):
+                            raise ApiDown(str(error))
+                        raise
+            left = bots(conn)
+            if left:
+                await asyncio.to_thread(cut_middle, source, clip, clip_seconds(conn))  # اگر یکی جواب نداد، ربات بعدی
             while left:
                 bot = min(left, key=lambda b: (pacer.busy(b), pacer.ready.get(b, 0.0)))  # رباتِ آزاد و زودتر آماده
                 left.remove(bot)
@@ -261,16 +330,16 @@ async def process(conn, client, rid, sleep=asyncio.sleep, pacer=None):
                 # پیام تبلیغ یا «عضو شوید» واژهٔ درسی ندارد؛ ربات بعدی امتحان می‌شود
                 if keywords(text, lexicon.index(conn)):
                     return _record(conn, rid, "done", apply(conn, rid, text))
-        raise TimeoutError("هیچ رباتی متنِ دارای واژهٔ درسی نفرستاد")
+        raise TimeoutError("متنِ دارای واژهٔ درسی به دست نیامد")
     except Exception as error:
-        if type(error).__name__ == "FloodWaitError":
+        if type(error).__name__ == "FloodWaitError" or isinstance(error, ApiDown):
             raise
         log.warning("voice %s: %s", rid, redact(error))
         status = "retry" if tried + 1 < TRIES else "failed"
         _record(conn, rid, status, redact(f"{type(error).__name__}: {error}"), time.time() + 600)
 
 
-async def run_forever(conn, client, sleep=asyncio.sleep, pacer=None):
+async def run_forever(conn, client, sleep=asyncio.sleep, pacer=None, api=None):
     """کنار Worker آرشیو؛ چند ویس هم‌زمان: هر ربات یکی، و یکی هم در حال دانلود و برش برای نوبت بعد."""
     pacer = pacer or Pacer()
     running, pause_until = {}, 0.0
@@ -285,12 +354,12 @@ async def run_forever(conn, client, sleep=asyncio.sleep, pacer=None):
                         log.warning("voice: %s", redact(error))
             try:
                 count = len(bots(conn))
-                limit = min(WORKERS, count + 1) if count else 0
+                limit = min(WORKERS, count + 1) if count else int(bool(api) and api_on(conn))
                 while len(running) < limit and time.monotonic() >= pause_until:
                     rid = next_resource(conn, time.time(), running)
                     if rid is None:
                         break
-                    running[rid] = asyncio.create_task(process(conn, client, rid, sleep, pacer))
+                    running[rid] = asyncio.create_task(process(conn, client, rid, sleep, pacer, api))
             except Exception as error:
                 log.warning("voice: %s", redact(error))
             await sleep(TICK)

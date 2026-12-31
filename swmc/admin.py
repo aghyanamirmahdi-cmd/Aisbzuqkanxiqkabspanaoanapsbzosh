@@ -89,8 +89,8 @@ def audit(conn, limit=20) -> str:
 
 
 def set_backup_interval(conn, actor, minutes):
-    if not 5 <= minutes <= 10080:
-        raise ValueError("فاصلهٔ بکاپ باید ۵ تا ۱۰۰۸۰ دقیقه باشد")
+    if not 1 <= minutes <= 10080:
+        raise ValueError("فاصلهٔ بکاپ باید ۱ تا ۱۰۰۸۰ دقیقه باشد")
     with conn:
         conn.execute("INSERT OR REPLACE INTO settings VALUES('backup_interval_min',?)", (str(minutes),))
         catalog._audit(conn, actor, "setting.backup_interval", "settings", minutes=minutes)
