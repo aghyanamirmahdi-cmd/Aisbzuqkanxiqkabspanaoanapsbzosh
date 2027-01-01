@@ -8,6 +8,7 @@ import os
 import tempfile
 import time
 
+from . import subsystem_manager
 from . import backup, catalog, classify, collector, db, events, integrity, links, novideo, organize, pdftext, preview, rewrite, selftest, tags, tg_user, voice
 from .logsafe import redact
 
@@ -251,7 +252,8 @@ async def _serve(cfg):
 
     async def work():
         nonlocal resume_at, send_at, edit_at
-        purge_at = await purge()
+        on = lambda: subsystem_manager.enabled(conn, "library")
+        purge_at = 0
         background.append(asyncio.create_task(voice.run_forever(
             conn, client, api=(cfg.ai_key, cfg.ai_url) if cfg.ai_key else None)))
         background.append(asyncio.create_task(organize.run_forever(
@@ -259,29 +261,31 @@ async def _serve(cfg):
             ai=(cfg.ai_key, cfg.ai_model, cfg.ai_url) if cfg.ai_key else None,
             notify=organize.notifier(cfg.bot_token, cfg.admin_ids))))
         while True:
-            if time.time() >= purge_at:  # اگر چیزی پاک‌نشده مانده باشد (یا از بازیابی برگشته باشد)
-                purge_at = await purge()
-            await selftest.serve_requests(conn, client, chats)
-            await preview.serve(conn, client)
-            if time.time() >= resume_at:
+            if on():
+                if time.time() >= purge_at:  # اگر چیزی پاک‌نشده مانده باشد (یا از بازیابی برگشته باشد)
+                    purge_at = await purge()
+                await selftest.serve_requests(conn, client, chats)
+                await preview.serve(conn, client)
+                if time.time() >= resume_at:
+                    try:
+                        await collector.collect(conn, client, cfg.chats["ARCHIVE_PRIMARY_CHAT_ID"], scanned)
+                    except Exception as error:  # FloodWait
+                        resume_at = time.time() + getattr(error, "seconds", 60)
+                        log.warning("collector: %s", redact(error))
+                send_at = await send_round(conn, client, cfg.chats["ARCHIVE_PRIMARY_CHAT_ID"],
+                                           cfg.chats["ARCHIVE_BACKUP_CHAT_ID"], send_at)
+                edit_at = await rewrite_round(conn, client, archives, edit_at)
                 try:
-                    await collector.collect(conn, client, cfg.chats["ARCHIVE_PRIMARY_CHAT_ID"], scanned)
-                except Exception as error:  # FloodWait
-                    resume_at = time.time() + getattr(error, "seconds", 60)
-                    log.warning("collector: %s", redact(error))
-            send_at = await send_round(conn, client, cfg.chats["ARCHIVE_PRIMARY_CHAT_ID"],
-                                       cfg.chats["ARCHIVE_BACKUP_CHAT_ID"], send_at)
-            edit_at = await rewrite_round(conn, client, archives, edit_at)
-            try:
-                await integrity.serve(conn, client)
-            except Exception as error:
-                log.warning("integrity: %s", redact(error))
+                    await integrity.serve(conn, client)
+                except Exception as error:
+                    log.warning("integrity: %s", redact(error))
             try:
                 await backup.send_if_changed(conn, client, cfg.chats["BACKUP_CHAT_ID"], cfg.backup_interval_min * 60, saved)
             except Exception as error:
                 log.error("backup: %s", redact(error))
             for _ in range(10):  # پیش‌نمایش منتظر دور بعدی نماند
-                await preview.serve(conn, client)
+                if on():
+                    await preview.serve(conn, client)
                 await asyncio.sleep(1)
 
     async def cancel_background():

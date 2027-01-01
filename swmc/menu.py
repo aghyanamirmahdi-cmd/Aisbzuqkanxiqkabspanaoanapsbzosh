@@ -41,6 +41,7 @@ USAGE = {"retry": "/retry شمارهٔ‌job", "grant": "/grant آیدی روز 
 LIBRARY, SEARCH, NEW, POPULAR, FAVORITES = "📚 کتابخانه", "🔎 جست‌وجو", "🆕 تازه‌ها", "🔥 محبوب‌ها", "⭐ نشان‌شده‌ها"
 PLANS, REQUEST, HELP = "💎 اشتراک", "📨 درخواست منبع", "❓ راهنما"
 MORE = "☰ بیشتر"
+ASSISTANT = "🤖 دستیار هوشمند"  # فقط برای مالک
 REVIEW, PANEL, STATUS, SOURCES = "✅ صف تأیید", "🗂 پنل مدیریت", "📊 وضعیت", "📡 منابع"
 ADMIN_KEYS = (REVIEW, PANEL, STATUS, SOURCES)
 _USER_KEYS = [[LIBRARY, SEARCH], [NEW, FAVORITES, MORE]]
@@ -52,10 +53,10 @@ def reply_rows(admin=False) -> list:
     return ([[REVIEW, PANEL]] if admin else []) + _USER_KEYS  # وضعیت و منابع در پنل‌اند
 
 
-def reply_keyboard(admin=False):
+def reply_keyboard(admin=False, owner=False):
     markup = telebot.types.ReplyKeyboardMarkup(resize_keyboard=True, is_persistent=True,
                                                input_field_placeholder="نام درس یا فایل را بنویسید…")
-    for row in reply_rows(admin):
+    for row in reply_rows(admin) + ([[ASSISTANT]] if owner else []):
         markup.row(*[telebot.types.KeyboardButton(text) for text in row])
     return markup
 

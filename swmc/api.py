@@ -8,6 +8,7 @@ import logging
 import re
 import secrets
 import threading
+from . import subsystem_manager
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, urlsplit
 
@@ -147,6 +148,8 @@ class Api:
             if method == "GET" and url.path == "/api/v1/openapi.json":
                 return 200, openapi()
             with self.lock:
+                if not subsystem_manager.enabled(self.conn, "library"):
+                    return 503, {"error": {"code": "library_off", "message": subsystem_manager.OFF_NOTICE}}
                 return 200, self._route(method, url, authorization, body)
         except ApiError as error:
             return error.code, {"error": {"code": error.name, "message": str(error)}}

@@ -263,6 +263,20 @@ class BotTests(Base):
         self.assertIn("واریز و ارسال رسید", bot.sent[-1][1])
         self.assertFalse(premium.active(self.conn, USER))
 
+    def test_library_switch_blocks_handlers(self):
+        bot = self.bot
+        bot.say(USER, "/library_off")  # غیرمالک
+        bot.say(USER, "/start")
+        self.assertNotIn("خاموش", bot.sent[-1][1])
+        bot.say(ADMIN, "/library_off")
+        self.assertEqual(bot.say(USER, "قلب"), "کتابخانه موقتاً خاموش است.")
+        self.assertEqual(bot.press(USER, f"d:{self.rid}"), "کتابخانه موقتاً خاموش است.")
+        self.assertEqual(bot.copied, [])
+        self.assertEqual(bot.press(USER, "md:library:1"), "فقط مالک.")
+        bot.press(ADMIN, "md:library:1")
+        bot.press(USER, f"d:{self.rid}")
+        self.assertEqual(len(bot.copied), 1)
+
     def test_admin_only(self):
         for data in ("adm:audit", f"dfy:{self.folder}", f"mta:{self.rid}"):
             self.assertEqual(self.bot.press(USER, data), "فقط مدیر.", data)

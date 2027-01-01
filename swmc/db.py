@@ -104,6 +104,23 @@ MIGRATIONS = [
      "total INTEGER NOT NULL, message_ids TEXT NOT NULL)"],
     ["ALTER TABLE resources ADD COLUMN recheck INTEGER NOT NULL DEFAULT 0"],
     ["ALTER TABLE users ADD COLUMN release TEXT NOT NULL DEFAULT ''"],
+    ["CREATE TABLE modules (name TEXT PRIMARY KEY, enabled INTEGER NOT NULL, updated_at REAL NOT NULL)"],
+    ["CREATE TABLE assistant_chats (chat_id INTEGER PRIMARY KEY, identity TEXT NOT NULL, enabled INTEGER NOT NULL)",
+     "CREATE TABLE assistant_sent (chat_id INTEGER NOT NULL, reply_to INTEGER NOT NULL, message_id INTEGER, "
+     "sent_at REAL NOT NULL, PRIMARY KEY (chat_id, reply_to))"],
+    ["CREATE TABLE assistant_pending (id INTEGER PRIMARY KEY AUTOINCREMENT, chat_id INTEGER NOT NULL, "
+     "reply_to INTEGER NOT NULL, draft TEXT NOT NULL, status TEXT NOT NULL, created REAL NOT NULL, "
+     "UNIQUE (chat_id, reply_to))"],
+    ["CREATE TABLE assistant_style (id INTEGER PRIMARY KEY AUTOINCREMENT, text TEXT NOT NULL UNIQUE)"],
+    ["CREATE TABLE lessons (id INTEGER PRIMARY KEY AUTOINCREMENT, title TEXT NOT NULL, body TEXT NOT NULL, "
+     "question TEXT NOT NULL, version INTEGER NOT NULL, active INTEGER NOT NULL)",
+     "CREATE TABLE colleagues (user_id INTEGER PRIMARY KEY)",
+     "CREATE TABLE progress (user_id INTEGER NOT NULL, lesson_id INTEGER NOT NULL, status TEXT NOT NULL, "
+     "stamp INTEGER NOT NULL, PRIMARY KEY (user_id, lesson_id))"],
+    ["CREATE TABLE assistant_meta (key TEXT PRIMARY KEY, value TEXT NOT NULL)",
+     "CREATE TABLE assistant_auto (chat_id INTEGER PRIMARY KEY)"],
+    ["CREATE TABLE assistant_history (chat_id INTEGER NOT NULL, role TEXT NOT NULL, text TEXT NOT NULL, at REAL NOT NULL)",
+     "CREATE TABLE assistant_knowledge (id INTEGER PRIMARY KEY AUTOINCREMENT, title TEXT NOT NULL, body TEXT NOT NULL)"],
 ]
 
 

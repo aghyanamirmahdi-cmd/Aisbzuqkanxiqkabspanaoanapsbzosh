@@ -13,6 +13,7 @@ import re
 import time
 import urllib.request
 
+from . import subsystem_manager
 from . import catalog, classify, lexicon, pdftext, preview, tags
 from .logsafe import redact
 from .search_norm import norm
@@ -542,7 +543,7 @@ async def run_forever(conn, client, backup_chat, sleep=asyncio.sleep, ai=None, n
     while True:
         wait = GAP
         try:
-            rid = next_resource(conn, time.time())
+            rid = next_resource(conn, time.time()) if subsystem_manager.enabled(conn, "library") else None
             if rid is not None:
                 await process(conn, client, rid, backup_chat, ai, notify)
         except Exception as error:  # FloodWait

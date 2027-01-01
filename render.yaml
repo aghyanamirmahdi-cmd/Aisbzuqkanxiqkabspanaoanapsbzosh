@@ -21,6 +21,8 @@ services:
         sync: false
       - key: API_HASH
         sync: false
+      - key: ASSISTANT_SESSION_STRING
+        sync: false
       - key: SESSION_STRING
         sync: false
       - key: ARCHIVE_PRIMARY_CHAT_ID

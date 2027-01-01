@@ -28,6 +28,7 @@ class Config:
     payment_note: str = ""  # راهنمای واریز که مالک می‌نویسد
     phone: str = field(default="", repr=False)  # برای /login
     password: str = field(default="", repr=False)
+    owner_id: int = 0
 
 
 def load(env=None) -> Config:
@@ -70,4 +71,5 @@ def load(env=None) -> Config:
                   session_string=env.get("SESSION_STRING", "").strip(), free_daily_limit=int(limit),
                   payment_note=env.get("PAYMENT_NOTE", "").strip()[:500],
                   phone=phone, password=env.get("ARCHIVE_2FA_PASSWORD", ""),
-                  ai_url=env.get("AI_BASE_URL", "").strip() or "https://api.gapgpt.ir/v1")
+                  ai_url=env.get("AI_BASE_URL", "").strip() or "https://api.gapgpt.ir/v1",
+                  owner_id=int(env.get("OWNER_ID", "").strip() or 0))

@@ -14,6 +14,7 @@ import tempfile
 import time
 from collections import Counter
 
+from . import subsystem_manager
 from . import catalog, classify, lexicon, media, tags, transcribe
 from .logsafe import redact
 
@@ -355,7 +356,7 @@ async def run_forever(conn, client, sleep=asyncio.sleep, pacer=None, api=None):
             try:
                 count = len(bots(conn))
                 limit = min(WORKERS, count + 1) if count else int(bool(api) and api_on(conn))
-                while len(running) < limit and time.monotonic() >= pause_until:
+                while subsystem_manager.enabled(conn, "library") and len(running) < limit and time.monotonic() >= pause_until:
                     rid = next_resource(conn, time.time(), running)
                     if rid is None:
                         break
