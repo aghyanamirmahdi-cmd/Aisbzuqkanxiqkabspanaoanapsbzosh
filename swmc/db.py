@@ -128,6 +128,20 @@ MIGRATIONS = [
      "CREATE INDEX ix_group_user ON group_messages(user_id)",
      "CREATE TABLE group_profiles (chat_id INTEGER NOT NULL, user_id INTEGER NOT NULL, name TEXT NOT NULL, "
      "profile TEXT NOT NULL, mark INTEGER NOT NULL, updated REAL NOT NULL, PRIMARY KEY (chat_id, user_id))"],
+    ["CREATE TABLE assistant_reminders (id INTEGER PRIMARY KEY AUTOINCREMENT, due REAL NOT NULL, text TEXT NOT NULL, "
+     "status TEXT NOT NULL)"],
+    ["CREATE TABLE assistant_allow (chat_id INTEGER NOT NULL, user_id INTEGER NOT NULL, name TEXT NOT NULL, "
+     "PRIMARY KEY (chat_id, user_id))",
+     "CREATE TABLE assistant_people (user_id INTEGER PRIMARY KEY, name TEXT NOT NULL, mode TEXT NOT NULL)"],
+    ["CREATE TABLE assistant_nicknames (nick TEXT PRIMARY KEY, chat_id INTEGER NOT NULL, name TEXT NOT NULL, "
+     "kind TEXT NOT NULL)",
+     "CREATE TABLE assistant_watches (id INTEGER PRIMARY KEY AUTOINCREMENT, kind TEXT NOT NULL, value TEXT NOT NULL, "
+     "name TEXT NOT NULL, UNIQUE (kind, value))"],
+    ["ALTER TABLE assistant_reminders ADD COLUMN repeat TEXT NOT NULL DEFAULT ''",
+     "CREATE TABLE assistant_followups (id INTEGER PRIMARY KEY AUTOINCREMENT, chat_id INTEGER NOT NULL, "
+     "name TEXT NOT NULL, since REAL NOT NULL, due REAL NOT NULL, status TEXT NOT NULL)",
+     "CREATE TABLE assistant_tasks (id INTEGER PRIMARY KEY AUTOINCREMENT, text TEXT NOT NULL, "
+     "chat_id INTEGER NOT NULL, name TEXT NOT NULL, due REAL, status TEXT NOT NULL)"],
 ]
 
 

@@ -184,7 +184,11 @@ async def send_if_changed(conn, client, chat_id, interval_sec, state, now=None):
                         "(SELECT MAX(updated_at) FROM voice_jobs), "
                         "(SELECT COUNT(*) FROM users WHERE release=(SELECT value FROM settings WHERE key='release')), "
                         "(SELECT MAX(updated) FROM group_profiles), (SELECT COUNT(*) FROM group_learn), "
-                        "(SELECT COUNT(*) FROM group_optout)"
+                        "(SELECT COUNT(*) FROM group_optout), "
+                        # اسم دستیار، مدل و پاسخ خودکار هم باید پس از ری‌استارت بمانند
+                        "(SELECT group_concat(key || '=' || value) FROM assistant_meta), "
+                        "(SELECT group_concat(chat_id) FROM assistant_auto), "
+                        "(SELECT group_concat(key || '=' || value) FROM settings WHERE key='ai_model')"
                         ).fetchone()
     saved = conn.execute("SELECT value FROM settings WHERE key='backup_interval_min'").fetchone()
     if saved and interval_sec:  # صفر یعنی بکاپ فوری هنگام خاموشی

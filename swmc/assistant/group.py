@@ -11,7 +11,7 @@ import time
 from types import SimpleNamespace
 
 from .. import classify, subsystem_manager
-from . import handlers, identity, persona
+from . import control, handlers, identity, persona, quota
 
 log = logging.getLogger("swmc.assistant")
 GROUPS = ["group", "supergroup"]
@@ -186,7 +186,7 @@ def status(conn, chat_id) -> str:
     messages, people = conn.execute("SELECT COUNT(*), COUNT(DISTINCT user_id) FROM group_messages "
                                     "WHERE chat_id=?", (chat_id,)).fetchone()
     return (f"یادگیری: {'روشن' if learning(conn, chat_id) else 'خاموش'}\nپیام‌ها: {messages}\nافراد: {people}\n"
-            f"فضای گروه: {profile(conn, chat_id, GROUP) or 'هنوز پیام کافی نیست'}")
+            f"فضای گروه: {profile(conn, chat_id, GROUP) or 'هنوز ساخته نشده'}")
 
 
 NOTICE = ("📝 از این به بعد دستیار پیام‌های این گروه را ذخیره می‌کند تا لحن اعضا و فضای گروه را یاد بگیرد "
@@ -234,10 +234,16 @@ def register(bot, cfg, conn, lock, spawn=None, post=classify._post, account=None
             with lock:
                 if not subsystem_manager.enabled(conn, "assistant") or not record(conn, m) or not cfg.ai_key:
                     return False
-                targets = [(m.chat.id, m.from_user.id, PERSON_EVERY), (m.chat.id, GROUP, GROUP_EVERY)]
-                if m.from_user.id == owner():
+                # خلاصه‌ها فقط وقتی ساخته می‌شوند که جایی به کار بیایند؛ پیام‌ها همیشه ذخیره‌اند
+                targets, chat, user = [], identity.settings(conn, m.chat.id), m.from_user.id
+                if chat["enabled"] and chat["identity"] != "manual":
+                    targets.append((m.chat.id, GROUP, GROUP_EVERY))
+                    if not control.blocked(conn, user) and control.allowed(conn, m.chat.id, user):
+                        targets.insert(0, (m.chat.id, user, PERSON_EVERY))
+                if user == owner():
                     targets.append((0, owner(), OWNER_EVERY))
-                wanted = [(c, u) for c, u, every in targets if (c, u) not in busy and due(conn, c, u, every)]
+                wanted = [(c, u) for c, u, every in targets
+                          if (c, u) not in busy and due(conn, c, u, every) and quota.take(conn, background=True)]
             for target in wanted:
                 refresh(*target)
         except Exception as error:  # یادگیری هرگز ربات را از کار نیندازد

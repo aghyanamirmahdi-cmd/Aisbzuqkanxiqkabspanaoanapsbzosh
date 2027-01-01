@@ -4,12 +4,13 @@ import logging
 import threading
 import time
 from collections import deque
+from concurrent.futures import TimeoutError as Timeout
 from types import SimpleNamespace
 
+from .account_ops import SERVICE_IDS, Ops, secret
 from .identity import SendRefused
 
 TIMEOUT = 30
-SERVICE_IDS = {777000, 42777}
 log = logging.getLogger("swmc.assistant")
 
 
@@ -36,7 +37,7 @@ def make_client(cfg, session):
                           flood_sleep_threshold=0, receive_updates=True)
 
 
-class Account:
+class Account(Ops):
     def __init__(self, cfg, session, factory=make_client):
         self.cfg, self.session, self.factory = cfg, session, factory
         self.client, self.loop, self.blocked_until = None, None, 0.0
@@ -58,15 +59,37 @@ class Account:
                 self.loop = asyncio.new_event_loop()
                 threading.Thread(target=self.loop.run_forever, daemon=True).start()
 
-    def listen(self, handle, events=None, learner=None):
+    def listen(self, handle, events=None, learner=None, watcher=None):
         """mention، reply یا صدا زدن اسم دستیار در سوپرگروه (فقط آنجا شمارهٔ پیام با ربات یکی است).
 
         handle.calls(text): آیا اسم دستیار صدا زده شده؛ در این حالت پیام خود مالک هم پاسخ داده می‌شود.
 
         learner: همهٔ پیام‌های گروه‌هایی که wants(chat_id) بگوید، با پیام‌های خود اکانت، به take داده می‌شود.
         """
+        async def alert(event, private):
+            """هشدارهای مالک؛ خطای آن پاسخ‌دهی را متوقف نمی‌کند."""
+            try:
+                if event.chat_id in SERVICE_IDS or secret(getattr(event, "message", event)):
+                    return
+                hits = await self.loop.run_in_executor(None, watcher.match, event.chat_id, event.sender_id,
+                                                       event.raw_text)
+                if not hits:
+                    return
+                sender = await event.get_sender()
+                # پیام خصوصی ربات‌ها (از جمله خود هشدار) دوباره هشدار نمی‌سازد
+                if private and (getattr(sender, "bot", False) or getattr(sender, "is_self", False)):
+                    return
+                chat = await event.get_chat()
+                name = getattr(sender, "first_name", None) or getattr(sender, "title", None) or "?"
+                title = getattr(chat, "title", None) or getattr(chat, "first_name", None)
+                await self.loop.run_in_executor(None, watcher.alert, hits, event.chat_id, title, name, event.raw_text)
+            except Exception as error:
+                log.warning("watch: %s", type(error).__name__)
+
         async def on_message(event):
             private = getattr(event, "is_private", False)
+            if watcher and not getattr(event, "out", False):
+                await alert(event, private)
             if learner and not private and str(event.chat_id).startswith("-100") \
                     and await self.loop.run_in_executor(None, learner.wants, event.chat_id):
                 message = as_message(event, await event.get_sender())
@@ -146,6 +169,35 @@ class Account:
 
         return self._call(run())
 
+    def search(self, query, limit=10):
+        """([(چت، تاریخ، متن، لینک)]، [(عنوان، یوزرنیم) عمومی])."""
+        async def run():
+            await self._ready()
+            found = []
+            for message in await self.client.get_messages(None, search=query, limit=limit):
+                if secret(message) or not message.raw_text:  # کدهای ورود هرگز
+                    continue
+                chat = await message.get_chat()
+                title = getattr(chat, "title", None) or getattr(chat, "first_name", None) or "?"
+                username, number = getattr(chat, "username", None), str(message.chat_id)
+                link = (f"https://t.me/{username}/{message.id}" if username else
+                        f"https://t.me/c/{number[4:]}/{message.id}" if number.startswith("-100") else "")
+                found.append((title, f"{message.date:%Y-%m-%d}", " ".join(message.raw_text.split())[:150], link))
+            try:
+                public = await self._public(query, limit)
+            except Exception as error:
+                log.warning("public search: %s", type(error).__name__)
+                public = []
+            return found, public
+
+        return self._call(run())
+
+    async def _public(self, query, limit):
+        from telethon.tl.functions.contacts import SearchRequest
+
+        result = await self.client(SearchRequest(q=query, limit=limit))
+        return [(c.title, c.username) for c in result.chats if getattr(c, "username", None)]
+
     def read(self, name, limit=80):
         """(نام‌های منطبق، خط‌ها)؛ اگر دقیقاً یک چت منطبق نباشد خط‌ها None است."""
         async def run():
@@ -156,7 +208,7 @@ class Account:
                 return [d.name for d in match], None
             lines, size = [], 0
             for message in await self.client.get_messages(match[0].entity, limit=limit):  # تازه‌ترین اول
-                if not message.raw_text:
+                if not message.raw_text or secret(message):
                     continue
                 sender = "من" if message.out else getattr(message.sender, "first_name", None) or match[0].name
                 line = f"{message.date:%Y-%m-%d %H:%M} {sender}: {message.raw_text[:500]}"
@@ -174,17 +226,22 @@ class Account:
         reply = reply_to if str(chat_id).startswith("-100") else None
         return (await self.client.send_message(chat_id, text, reply_to=reply)).id
 
-    def send(self, chat_id, text, reply_to):
+    def act(self, make, timeout=TIMEOUT, outgoing=None):
+        """اجرای یک کار روی loop اکانت؛ FloodWait رعایت می‌شود و خطا دوباره تلاش نمی‌شود."""
         with self.lock:
             if time.monotonic() < self.blocked_until:
                 raise SendRefused("flood_wait")
-        self.recent.append(text.strip())
+        if outgoing:
+            self.recent.append(outgoing.strip())
         self._start()
-        future = asyncio.run_coroutine_threadsafe(self._send(chat_id, text, reply_to), self.loop)
+        future = asyncio.run_coroutine_threadsafe(make(), self.loop)
         try:
-            return future.result(TIMEOUT)
+            return future.result(timeout)
         except SendRefused:
             raise
+        except Timeout:  # شاید انجام شده باشد
+            future.cancel()
+            raise SendRefused("timeout") from None
         except Exception as error:
             future.cancel()
             seconds = getattr(error, "seconds", None)  # FloodWait و SlowMode: بدون تکرار
@@ -192,3 +249,6 @@ class Account:
                 self.blocked_until = time.monotonic() + seconds
                 raise SendRefused("flood_wait") from None
             raise SendRefused(f"error:{type(error).__name__}") from None
+
+    def send(self, chat_id, text, reply_to):
+        return self.act(lambda: self._send(chat_id, text, reply_to), outgoing=text)

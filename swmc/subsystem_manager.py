@@ -76,11 +76,16 @@ def register(bot, types, cfg, conn, lock):
     kinds = ["text", "document", "video", "video_note", "animation", "audio", "voice",
              "photo", "sticker", "contact", "location"]
 
+    # خاموش یعنی ساکت: هیچ پاسخی از کتابخانه. فقط /start مالک دکمهٔ دستیار را می‌دهد.
     @bot.message_handler(content_types=kinds, func=lambda m: off())
     def library_off_message(m):
-        if m.chat.type == "private":
-            bot.send_message(m.chat.id, OFF_NOTICE)
+        if mine(m) and (m.text or "").split()[:1] == ["/start"]:
+            from . import menu
+
+            markup = types.ReplyKeyboardMarkup(resize_keyboard=True)
+            markup.row(types.KeyboardButton(menu.ASSISTANT))
+            bot.send_message(m.chat.id, "دستیار آماده است.", reply_markup=markup)
 
     @bot.callback_query_handler(func=lambda c: off())
     def library_off_button(c):
-        bot.answer_callback_query(c.id, OFF_NOTICE)
+        bot.answer_callback_query(c.id)  # فقط چرخش دکمه بسته شود

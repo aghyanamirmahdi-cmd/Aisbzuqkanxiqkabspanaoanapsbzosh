@@ -269,8 +269,10 @@ class BotTests(Base):
         bot.say(USER, "/start")
         self.assertNotIn("خاموش", bot.sent[-1][1])
         bot.say(ADMIN, "/library_off")
-        self.assertEqual(bot.say(USER, "قلب"), "کتابخانه موقتاً خاموش است.")
-        self.assertEqual(bot.press(USER, f"d:{self.rid}"), "کتابخانه موقتاً خاموش است.")
+        before = len(bot.sent)
+        bot.say(USER, "قلب")
+        self.assertEqual(len(bot.sent), before)  # خاموش یعنی ساکت
+        self.assertIsNone(bot.press(USER, f"d:{self.rid}"))
         self.assertEqual(bot.copied, [])
         self.assertEqual(bot.press(USER, "md:library:1"), "فقط مالک.")
         bot.press(ADMIN, "md:library:1")

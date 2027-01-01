@@ -12,7 +12,7 @@ import time
 import telebot
 from dotenv import load_dotenv
 
-from .assistant import modelscan as assistant_modelscan, group as assistant_group, account as assistant_account, askchats as assistant_askchats, fulltest as assistant_fulltest, handlers as assistant_handlers, panel as assistant_panel, replies as assistant_replies, ingest as assistant_ingest, memory as assistant_memory, style as assistant_style, training as assistant_training
+from .assistant import actions as assistant_actions, tgsearch as assistant_tgsearch, modelscan as assistant_modelscan, group as assistant_group, account as assistant_account, askchats as assistant_askchats, inbox as assistant_inbox, fulltest as assistant_fulltest, handlers as assistant_handlers, panel as assistant_panel, replies as assistant_replies, ingest as assistant_ingest, memory as assistant_memory, style as assistant_style, training as assistant_training
 from . import api, archive, backup, cloud, catalog, classify, collector, config, db, extra, health, ingest, lexicon, library, links, login, logsafe, media, menu, novideo, pdftext, perms, premium, preview, release, rewrite, selftest, status, subsystem_manager, tags, transcribe, ui, organize, voice
 
 log = logging.getLogger("swmc")
@@ -59,11 +59,15 @@ def build_bot(cfg, conn, worker=None):
     # پیش از دستگیره‌های متن: همهٔ پیام‌های گروه را می‌بیند
     learner = assistant_group.register(bot, cfg, conn, lock, account=account)
     senders = assistant_handlers.register(bot, cfg, conn, lock, account)
-    from_account = assistant_replies.register(bot, telebot.types, cfg, conn, lock, senders)
+    find = assistant_tgsearch.register(bot, cfg, conn, lock, account)
+    # پیش از replies: «نیلا، به علی بگو…» دستور است نه گپ
+    bot.assistant_tick = assistant_actions.register(bot, telebot.types, cfg, conn, lock, account)
+    from_account = assistant_replies.register(bot, telebot.types, cfg, conn, lock, senders, find=find)
     login.register(bot, telebot, cfg, command="login_assistant", prefix="la:", variable="ASSISTANT_SESSION_STRING",
                    allowed=lambda user: subsystem_manager.is_owner(cfg, user), existing=bool(session))
     if account:
-        account.listen(from_account, learner=learner)
+        account.listen(from_account, learner=learner,
+                       watcher=assistant_inbox.watcher(bot, cfg, conn, lock))
     assistant_memory.register(bot, cfg, conn, lock)
     assistant_ingest.register(bot, cfg, conn, lock)
     assistant_fulltest.register(bot, cfg, conn, lock, account)
@@ -671,6 +675,17 @@ def build_bot(cfg, conn, worker=None):
     return bot
 
 
+def maintain_library(conn):
+    """نگه‌داری هنگام راه‌اندازی؛ با کتابخانهٔ خاموش به داده‌هایش دست نمی‌زند."""
+    if not subsystem_manager.enabled(conn, "library"):
+        return
+    links.clean_existing(conn)
+    catalog.default_rights_once(conn)
+    known = {word for term in lexicon.index(conn) for word in term.split()}
+    catalog.repair_keywords_once(conn, lambda value: pdftext.repair(value, known))
+    novideo.hide(conn)  # حذف کامل از آرشیو را Worker انجام می‌دهد
+
+
 def run():
     load_dotenv()
     logsafe.setup()
@@ -688,11 +703,7 @@ def run():
         conn.backup(safety)
         safety.close()
     db.migrate(conn)
-    links.clean_existing(conn)
-    catalog.default_rights_once(conn)
-    known = {word for term in lexicon.index(conn) for word in term.split()}
-    catalog.repair_keywords_once(conn, lambda value: pdftext.repair(value, known))
-    novideo.hide(conn)  # حذف کامل از آرشیو را Worker انجام می‌دهد
+    maintain_library(conn)
     log.info("version: %s", release._code())
     log.info("health: %s", health.check(conn, cfg))
     worker = None
@@ -719,6 +730,15 @@ def run():
                           cfg.admin_ids, cfg.free_daily_limit)
         threading.Thread(target=api.server(library, port).serve_forever, daemon=True).start()
         log.info("api: 127.0.0.1:%s", port)
+    def reminders():
+        while True:
+            try:
+                bot.assistant_tick()
+            except Exception as error:
+                log.warning("reminders: %s", type(error).__name__)
+            time.sleep(20)
+
+    threading.Thread(target=reminders, daemon=True).start()
     bot.infinity_polling()
 
 

@@ -12,12 +12,12 @@ def _post(request):
         return json.load(response)
 
 
-def text(key, url, model, data, post=_post) -> str:
-    """data: بایت‌های MP3. خطای HTTP به فراخواننده می‌رسد."""
+def text(key, url, model, data, post=_post, name="clip.mp3", mime="audio/mpeg") -> str:
+    """data: بایت‌های صوت. خطای HTTP به فراخواننده می‌رسد."""
     mark = uuid.uuid4().hex
     body = (f'--{mark}\r\nContent-Disposition: form-data; name="model"\r\n\r\n{model}\r\n'
-            f'--{mark}\r\nContent-Disposition: form-data; name="file"; filename="clip.mp3"\r\n'
-            "Content-Type: audio/mpeg\r\n\r\n").encode() + data + f"\r\n--{mark}--\r\n".encode()
+            f'--{mark}\r\nContent-Disposition: form-data; name="file"; filename="{name}"\r\n'
+            f"Content-Type: {mime}\r\n\r\n").encode() + data + f"\r\n--{mark}--\r\n".encode()
     request = urllib.request.Request(url.rstrip("/") + "/audio/transcriptions", body, {
         "Authorization": f"Bearer {key}", "Content-Type": f"multipart/form-data; boundary={mark}"})
     return str(post(request).get("text") or "").strip()
