@@ -12,7 +12,7 @@ import time
 import telebot
 from dotenv import load_dotenv
 
-from .assistant import account as assistant_account, fulltest as assistant_fulltest, handlers as assistant_handlers, panel as assistant_panel, replies as assistant_replies, ingest as assistant_ingest, memory as assistant_memory, style as assistant_style, training as assistant_training
+from .assistant import modelscan as assistant_modelscan, group as assistant_group, account as assistant_account, askchats as assistant_askchats, fulltest as assistant_fulltest, handlers as assistant_handlers, panel as assistant_panel, replies as assistant_replies, ingest as assistant_ingest, memory as assistant_memory, style as assistant_style, training as assistant_training
 from . import api, archive, backup, cloud, catalog, classify, collector, config, db, extra, health, ingest, lexicon, library, links, login, logsafe, media, menu, novideo, pdftext, perms, premium, preview, release, rewrite, selftest, status, subsystem_manager, tags, transcribe, ui, organize, voice
 
 log = logging.getLogger("swmc")
@@ -56,17 +56,21 @@ def build_bot(cfg, conn, worker=None):
         account = assistant_account.Account(cfg, session)
     elif session:
         log.warning("ASSISTANT_SESSION_STRING نادیده گرفته شد: باید جدا از آرشیو باشد و API_ID تنظیم شده باشد")
+    # پیش از دستگیره‌های متن: همهٔ پیام‌های گروه را می‌بیند
+    learner = assistant_group.register(bot, cfg, conn, lock, account=account)
     senders = assistant_handlers.register(bot, cfg, conn, lock, account)
     from_account = assistant_replies.register(bot, telebot.types, cfg, conn, lock, senders)
     login.register(bot, telebot, cfg, command="login_assistant", prefix="la:", variable="ASSISTANT_SESSION_STRING",
                    allowed=lambda user: subsystem_manager.is_owner(cfg, user), existing=bool(session))
     if account:
-        account.listen(from_account)
+        account.listen(from_account, learner=learner)
     assistant_memory.register(bot, cfg, conn, lock)
     assistant_ingest.register(bot, cfg, conn, lock)
     assistant_fulltest.register(bot, cfg, conn, lock, account)
+    assistant_askchats.register(bot, cfg, conn, lock, account)
     assistant_panel.register(bot, telebot.types, cfg, conn, lock, account is not None)
     assistant_style.register(bot, telebot.types, cfg, conn, lock)
+    assistant_modelscan.register(bot, telebot.types, cfg, conn, lock)
     assistant_training.register(bot, telebot.types, cfg, conn, lock)
     subsystem_manager.register(bot, telebot.types, cfg, conn, lock)  # پیش از همه
 

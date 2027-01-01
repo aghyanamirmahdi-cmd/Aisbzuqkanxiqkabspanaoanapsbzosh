@@ -182,7 +182,9 @@ async def send_if_changed(conn, client, chat_id, interval_sec, state, now=None):
                         "(SELECT COUNT(*) FROM reports), (SELECT COUNT(*) FROM favorites), "
                         "(SELECT COUNT(*) FROM preview_archive), (SELECT MAX(updated_at) FROM enrich), "
                         "(SELECT MAX(updated_at) FROM voice_jobs), "
-                        "(SELECT COUNT(*) FROM users WHERE release=(SELECT value FROM settings WHERE key='release'))"
+                        "(SELECT COUNT(*) FROM users WHERE release=(SELECT value FROM settings WHERE key='release')), "
+                        "(SELECT MAX(updated) FROM group_profiles), (SELECT COUNT(*) FROM group_learn), "
+                        "(SELECT COUNT(*) FROM group_optout)"
                         ).fetchone()
     saved = conn.execute("SELECT value FROM settings WHERE key='backup_interval_min'").fetchone()
     if saved and interval_sec:  # صفر یعنی بکاپ فوری هنگام خاموشی

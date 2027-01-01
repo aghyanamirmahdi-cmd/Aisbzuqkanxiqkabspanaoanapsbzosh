@@ -3,11 +3,13 @@ import asyncio
 import logging
 import threading
 import time
+from collections import deque
 from types import SimpleNamespace
 
 from .identity import SendRefused
 
 TIMEOUT = 30
+SERVICE_IDS = {777000, 42777}
 log = logging.getLogger("swmc.assistant")
 
 
@@ -15,9 +17,13 @@ def as_message(event, sender):
     """رویداد Telethon به همان شکلی که دستگیره‌های ربات می‌خوانند."""
     forwarded = getattr(event.message, "fwd_from", None)
     return SimpleNamespace(
-        text=event.raw_text, message_id=event.id, reply_to_message=None, account_mention=True,
+        text=event.raw_text or "", message_id=event.id, reply_to_message=None, account_mention=True,
+        sticker=getattr(event.message, "sticker", None) and SimpleNamespace(
+            emoji=getattr(getattr(event.message, "file", None), "emoji", "")),
         chat=SimpleNamespace(id=event.chat_id, type="supergroup"),
-        from_user=SimpleNamespace(id=event.sender_id or 0, is_bot=bool(getattr(sender, "bot", False))),
+        from_user=SimpleNamespace(id=event.sender_id or 0, is_bot=bool(getattr(sender, "bot", False)),
+                                  first_name=getattr(sender, "first_name", None),
+                                  last_name=getattr(sender, "last_name", None)),
         forward_date=1 if forwarded else None,
         sender_chat=None if getattr(sender, "first_name", None) is not None else True)
 
@@ -35,6 +41,7 @@ class Account:
         self.cfg, self.session, self.factory = cfg, session, factory
         self.client, self.loop, self.blocked_until = None, None, 0.0
         self.lock = threading.Lock()
+        self.recent = deque(maxlen=50)  # متن‌هایی که خود دستیار فرستاده تا به خودش جواب ندهد
 
     async def _ready(self):
         if self.client is None:
@@ -51,13 +58,45 @@ class Account:
                 self.loop = asyncio.new_event_loop()
                 threading.Thread(target=self.loop.run_forever, daemon=True).start()
 
-    def listen(self, handle, events=None):
-        """mention یا reply به اکانت اصلی در سوپرگروه (فقط آنجا شمارهٔ پیام با ربات یکی است)."""
+    def listen(self, handle, events=None, learner=None):
+        """mention، reply یا صدا زدن اسم دستیار در سوپرگروه (فقط آنجا شمارهٔ پیام با ربات یکی است).
+
+        handle.calls(text): آیا اسم دستیار صدا زده شده؛ در این حالت پیام خود مالک هم پاسخ داده می‌شود.
+
+        learner: همهٔ پیام‌های گروه‌هایی که wants(chat_id) بگوید، با پیام‌های خود اکانت، به take داده می‌شود.
+        """
         async def on_message(event):
-            if not event.mentioned or not str(event.chat_id).startswith("-100") or not event.raw_text:
+            private = getattr(event, "is_private", False)
+            if learner and not private and str(event.chat_id).startswith("-100") \
+                    and await self.loop.run_in_executor(None, learner.wants, event.chat_id):
+                message = as_message(event, await event.get_sender())
+                if await self.loop.run_in_executor(None, learner.take, message):
+                    return  # فرمان عضو بود
+            text, out = event.raw_text, getattr(event, "out", False)
+            if not text or (out and (private or text.strip() in self.recent)):
+                return
+            if not private:
+                if not str(event.chat_id).startswith("-100"):
+                    return
+                calls = getattr(handle, "calls", None)
+                named = bool(calls) and await self.loop.run_in_executor(None, calls, text)
+                if not (named or (event.mentioned and not out)):
+                    return
+            # کدهای ورود و پیام‌های رسمی تلگرام هرگز پردازش نمی‌شوند
+            if private and event.chat_id in SERVICE_IDS:
                 return
             sender = await event.get_sender()
+            if private and (getattr(sender, "bot", False) or getattr(sender, "is_self", False)
+                            or getattr(sender, "support", False)):
+                return
             message = as_message(event, sender)
+            if getattr(event, "is_reply", False):  # تا «۱» یا «همون» معنی داشته باشد
+                above = await event.get_reply_message()
+                if above is not None and above.raw_text:
+                    message.reply_to_message = SimpleNamespace(text=above.raw_text, message_id=above.id,
+                                                               from_user=None)
+            if private:
+                message.chat.type, message.account_dm = "private", True
             await self.loop.run_in_executor(None, handle, message)  # پاسخ‌سازی loop را نگه ندارد
 
         async def start():
@@ -65,7 +104,7 @@ class Account:
             builder = events
             if builder is None:
                 from telethon import events as telethon_events
-                builder = telethon_events.NewMessage(incoming=True)
+                builder = telethon_events.NewMessage()
             self.client.add_event_handler(on_message, builder)
 
         def done(future):
@@ -85,6 +124,50 @@ class Account:
         self._start()
         return asyncio.run_coroutine_threadsafe(probe(), self.loop).result(TIMEOUT)
 
+    def _call(self, coroutine):
+        self._start()
+        return asyncio.run_coroutine_threadsafe(coroutine, self.loop).result(TIMEOUT)
+
+    async def _visible_dialogs(self):
+        await self._ready()
+        return [d for d in await self.client.get_dialogs() if d.id not in SERVICE_IDS]
+
+    def dialogs(self, limit=25) -> list:
+        async def run():
+            return [d.name for d in (await self._visible_dialogs())[:limit] if d.name]
+
+        return self._call(run())
+
+    def groups(self) -> list:
+        """[(شناسه، نام)] سوپرگروه‌های اکانت."""
+        async def run():
+            return [(d.id, d.name) for d in await self._visible_dialogs()
+                    if d.name and getattr(d, "is_group", False) and str(d.id).startswith("-100")]
+
+        return self._call(run())
+
+    def read(self, name, limit=80):
+        """(نام‌های منطبق، خط‌ها)؛ اگر دقیقاً یک چت منطبق نباشد خط‌ها None است."""
+        async def run():
+            wanted = name.casefold()
+            every = [d for d in await self._visible_dialogs() if d.name]
+            match = [d for d in every if d.name.casefold() == wanted] or [d for d in every if wanted in d.name.casefold()]
+            if len(match) != 1:
+                return [d.name for d in match], None
+            lines, size = [], 0
+            for message in await self.client.get_messages(match[0].entity, limit=limit):  # تازه‌ترین اول
+                if not message.raw_text:
+                    continue
+                sender = "من" if message.out else getattr(message.sender, "first_name", None) or match[0].name
+                line = f"{message.date:%Y-%m-%d %H:%M} {sender}: {message.raw_text[:500]}"
+                size += len(line)
+                if size > 8000:
+                    break
+                lines.append(line)
+            return [match[0].name], lines[::-1]
+
+        return self._call(run())
+
     async def _send(self, chat_id, text, reply_to):
         await self._ready()
         # شمارهٔ پیام فقط در سوپرگروه بین ربات و اکانت یکی است
@@ -95,6 +178,7 @@ class Account:
         with self.lock:
             if time.monotonic() < self.blocked_until:
                 raise SendRefused("flood_wait")
+        self.recent.append(text.strip())
         self._start()
         future = asyncio.run_coroutine_threadsafe(self._send(chat_id, text, reply_to), self.loop)
         try:

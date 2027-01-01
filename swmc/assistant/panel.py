@@ -5,6 +5,74 @@ from .. import menu, subsystem_manager
 from . import identity, persona, replies
 
 PAGE = 6
+HELP = {
+    "start": ("شروع و گفت‌وگو", """روشن و خاموش (چت خصوصی ربات)
+/assistant_on و /assistant_off — دستیار
+/library_on و /library_off — کتابخانه
+/modules — وضعیت هر دو
+/assistant — همین پنل
+
+صحبت کردن
+اسمت از این به بعد نیلا — نام‌گذاری
+نیلا، سلام — صدا زدن دستیار
+/forget — پاک کردن حافظهٔ همین گفت‌وگو
+/dm on یا /dm off — پیش‌نویس برای پی‌وی دیگران
+
+پرسیدن از چت‌های خودتان (فقط خصوصی ربات)
+/chats — فهرست چت‌ها
+/ask اسم چت | سؤال"""),
+    "group": ("گروه‌ها", """این‌ها را داخل گروه بزنید:
+/assistant_chat on یا off — فعال بودن گروه
+/whoami_mode user — پاسخ با اکانت اصلی
+/whoami_mode bot — پاسخ با ربات
+/whoami_mode manual — بدون پاسخ به اعضا
+/assistant_auto on یا off — پاسخ خودکار اعضا
+/assistant_learn on|off|status|wipe — یادگیری لحن گروه
+/myprofile، /forgetme، /rememberme — برای همهٔ اعضا
+
+بدون عضویت ربات (خصوصی ربات):
+/account_groups — فهرست گروه‌ها
+/account_learn on|off|status|wipe اسم‌گروه
+/account_auto on|off اسم‌گروه
+
+/assistant_model نام‌مدل — مدل هوشمندتر فقط برای گفت‌وگو
+/model_scan — سنجش مدل‌ها و انتخاب با دکمه
+/assistant_status — وضعیت گروه
+/assistant_test — پیام آزمایشی
+
+برای شنیدن اسم در گروه، در BotFather دستور /setprivacy را Disable کنید."""),
+    "know": ("دانش و سبک", """چت خصوصی ربات:
+/know_add عنوان | متن — افزودن دانش
+/know — فهرست دانش
+/know_del شماره یا نام‌فایل — حذف
+فایل PDF یا docx با کپشن «دانش» — افزودن فایل
+/style_add متن — نمونهٔ سبک نوشتن شما
+/style — دیدن و حذف نمونه‌ها"""),
+    "teach": ("آموزش", """مالک:
+/lesson_add عنوان | متن درس | پرسش
+/colleague_add آیدی — افزودن همکار
+/colleague_remove آیدی — حذف همکار
+/training — درس‌ها و پیشرفت
+
+همکار:
+/myid — دیدن آیدی
+/learn — درس‌ها
+/answer شماره‌درس پاسخ"""),
+    "tools": ("اتصال و آزمایش", """چت خصوصی ربات:
+/login_assistant — ساخت Session دستیار
+/fulltest — آزمایش جامع
+/health — سلامت و نسخهٔ کد"""),
+}
+
+
+def help_page(topic=None):
+    back = [[("راهنما", "ap:help"), ("خانه", "ap:home")]]
+    if topic is None:
+        return ("راهنمای دستورها؛ یک بخش را انتخاب کنید.",
+                [[(title, f"ap:help:{key}")] for key, (title, _) in HELP.items()] + [[("خانه", "ap:home")]])
+    if topic not in HELP:
+        raise ValueError(topic)
+    return "\n\n".join(HELP[topic]), back
 LABELS = {"user_account": "اکانت اصلی", "bot_account": "ربات", "manual": "دستی"}
 
 
@@ -14,7 +82,9 @@ def home(conn, has_account):
     text = (f"دستیار هوشمند\nوضعیت: {'روشن' if on else 'خاموش'}\n"
             f"اکانت اصلی: {'تنظیم شده' if has_account else 'تنظیم نشده'}\nپاسخ: فقط با تأیید شما")
     return text, [[("خاموش کردن" if on else "روشن کردن", "ap:ask" if on else "ap:mod:1")],
-                  [("گروه‌ها", "ap:chats:0"), (f"صف تأیید ({waiting})", "ap:queue")]]
+                  [("گروه‌ها", "ap:chats:0"), (f"صف تأیید ({waiting})", "ap:queue")],
+                  [("🧠 انتخاب مدل هوشمند", "mb:home")],
+                  [("📖 راهنمای دستورها", "ap:help")]]
 
 
 def pending(conn):
@@ -46,7 +116,7 @@ def chat(conn, chat_id):
 
 def queue(conn):
     rows = pending(conn)[:5]
-    text = "\n\n".join(f"#{i} | گروه {c}\n{d[:500]}" for i, c, d in rows) or "صف خالی است."
+    text = "\n\n".join(f"#{i} | {'پی‌وی ' + str(c - replies.DM) if c > replies.DM // 2 else 'گروه ' + str(c)}\n{d[:500]}" for i, c, d in rows) or "صف خالی است."
     buttons = [[(f"✅ ارسال #{i}", f"as:ok:{i}"), (f"❌ رد #{i}", f"as:no:{i}")] for i, _, _ in rows]
     return text, buttons + [[("تازه‌سازی", "ap:queue"), ("خانه", "ap:home")]]
 
@@ -64,6 +134,8 @@ def route(conn, actor, data, has_account):
         return home(conn, has_account)
     if action == "chats":
         return chats(conn, int(args[0]))
+    if action == "help":
+        return help_page(*args)
     if action == "queue":
         return queue(conn)
     chat_id = int(args[0])

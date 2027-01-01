@@ -23,7 +23,7 @@ def set_enabled(conn, name, value):
 
 def report(conn) -> str:
     lines = [f"{'🟢' if enabled(conn, n) else '🔴'} {title}" for n, title in NAMES.items()]
-    return "\n".join(lines + ["🟢 بکاپ (مستقل)", "دستیار هنوز پیاده نشده؛ فقط وضعیتش ذخیره می‌شود."])
+    return "\n".join(lines + ["🟢 بکاپ (مستقل)"])
 
 
 def is_owner(cfg, user_id) -> bool:

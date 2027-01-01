@@ -4,7 +4,7 @@ import time
 from .. import lexicon, subsystem_manager
 from .retrieval import STOP
 
-TTL, LAST = 86400, 8
+TTL, LAST = 86400, 20
 
 
 def remember(conn, chat_id, role, text, now=None):

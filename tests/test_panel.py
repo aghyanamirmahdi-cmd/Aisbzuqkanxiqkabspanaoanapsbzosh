@@ -33,5 +33,14 @@ class PanelTest(unittest.TestCase):
                 self.go(bad)
 
 
-if __name__ == "__main__":
-    unittest.main()
+
+
+class HelpTest(unittest.TestCase):
+    def test_every_assistant_command_is_listed(self):
+        text = "\n".join(panel.help_page(key)[0] for key in panel.HELP)
+        for name in ("assistant_on", "assistant_off", "library_on", "library_off", "modules", "assistant_chat",
+                     "whoami_mode", "assistant_auto", "assistant_status", "assistant_test", "dm", "forget",
+                     "know_add", "know_del", "style_add", "style", "lesson_add", "colleague_add",
+                     "colleague_remove", "training", "learn", "answer", "login_assistant", "fulltest"):
+            self.assertIn("/" + name, text)
+        self.assertLess(max(len(panel.help_page(k)[0]) for k in panel.HELP), 4096)

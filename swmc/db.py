@@ -121,6 +121,13 @@ MIGRATIONS = [
      "CREATE TABLE assistant_auto (chat_id INTEGER PRIMARY KEY)"],
     ["CREATE TABLE assistant_history (chat_id INTEGER NOT NULL, role TEXT NOT NULL, text TEXT NOT NULL, at REAL NOT NULL)",
      "CREATE TABLE assistant_knowledge (id INTEGER PRIMARY KEY AUTOINCREMENT, title TEXT NOT NULL, body TEXT NOT NULL)"],
+    ["CREATE TABLE group_learn (chat_id INTEGER PRIMARY KEY)",
+     "CREATE TABLE group_optout (user_id INTEGER PRIMARY KEY)",
+     "CREATE TABLE group_messages (chat_id INTEGER NOT NULL, message_id INTEGER NOT NULL, user_id INTEGER NOT NULL, "
+     "name TEXT NOT NULL, text TEXT NOT NULL, reply_user INTEGER, at REAL NOT NULL, PRIMARY KEY (chat_id, message_id))",
+     "CREATE INDEX ix_group_user ON group_messages(user_id)",
+     "CREATE TABLE group_profiles (chat_id INTEGER NOT NULL, user_id INTEGER NOT NULL, name TEXT NOT NULL, "
+     "profile TEXT NOT NULL, mark INTEGER NOT NULL, updated REAL NOT NULL, PRIMARY KEY (chat_id, user_id))"],
 ]
 
 

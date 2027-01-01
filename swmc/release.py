@@ -13,7 +13,7 @@ NOTICE = "🔄 ربات به‌روزرسانی شد.\nبرای ادامه /star
 @functools.lru_cache(maxsize=None)
 def _code() -> str:
     digest = hashlib.sha256()
-    for path in sorted(Path(__file__).parent.glob("*.py")):
+    for path in sorted(Path(__file__).parent.rglob("*.py")):
         digest.update(path.read_bytes().replace(b"\r\n", b"\n"))
     return digest.hexdigest()[:12]
 
