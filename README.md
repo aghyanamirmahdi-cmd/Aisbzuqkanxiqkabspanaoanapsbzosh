@@ -173,3 +173,5 @@ python -m swmc.backup restore
 ## آزمایش جامع
 
 مالک در چت خصوصی `/fulltest` را می‌زند.
+
+ساخت Session دستیار از داخل ربات (فقط مالک): `/login_assistant`.

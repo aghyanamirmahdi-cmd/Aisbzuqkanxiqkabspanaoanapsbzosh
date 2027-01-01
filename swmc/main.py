@@ -58,6 +58,8 @@ def build_bot(cfg, conn, worker=None):
         log.warning("ASSISTANT_SESSION_STRING نادیده گرفته شد: باید جدا از آرشیو باشد و API_ID تنظیم شده باشد")
     senders = assistant_handlers.register(bot, cfg, conn, lock, account)
     from_account = assistant_replies.register(bot, telebot.types, cfg, conn, lock, senders)
+    login.register(bot, telebot, cfg, command="login_assistant", prefix="la:", variable="ASSISTANT_SESSION_STRING",
+                   allowed=lambda user: subsystem_manager.is_owner(cfg, user), existing=bool(session))
     if account:
         account.listen(from_account)
     assistant_memory.register(bot, cfg, conn, lock)

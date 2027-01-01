@@ -64,7 +64,7 @@ class Login:
         now = time.monotonic() if now is None else now
         if not self.client or now - self.started > TTL:
             self.close()
-            raise ValueError("مهلت تمام شد؛ دوباره /login بزنید.")
+            raise ValueError("مهلت تمام شد؛ دوباره فرمان ورود را بزنید.")
 
         async def sign_in():
             try:
@@ -97,18 +97,25 @@ def pad(code):
     return f"کدی که تلگرام به اکانت آرشیو فرستاد را با دکمه‌ها وارد کنید:\n{'● ' * len(code) or '…'}", rows
 
 
-def register(bot, telebot, cfg, worker=None, login=None):
-    """telebot: همان ماژولی که main استفاده می‌کند."""
+def register(bot, telebot, cfg, worker=None, login=None, command="login", prefix="lg:",
+             variable="SESSION_STRING", allowed=None, existing=None):
+    """telebot: همان ماژولی که main استفاده می‌کند.
+    existing: اگر داده شود، به‌جای بررسی Session آرشیو استفاده می‌شود."""
+    allowed = allowed or (lambda user: user in cfg.admin_ids)
     login = login or Login(cfg)
 
     def markup(rows):
         keys = telebot.types.InlineKeyboardMarkup()
-        for row in rows:
-            keys.row(*[telebot.types.InlineKeyboardButton(t, callback_data=d) for t, d in row])
+        for row in rows:  # pad با «lg:» می‌سازد؛ هر ورود پیشوند خودش را دارد
+            keys.row(*[telebot.types.InlineKeyboardButton(t, callback_data=d.replace("lg:", prefix, 1))
+                       for t, d in row])
         return keys
 
     def blocked():
-        if cfg.session_string or (worker is not None and worker.is_alive()):
+        if existing is not None:
+            if existing:
+                return f"{variable} از قبل تنظیم است. برای ورود دوباره، اول آن را از Env پاک کنید."
+        elif cfg.session_string or (worker is not None and worker.is_alive()):
             return "اکانت آرشیو از قبل تنظیم است. برای ورود دوباره، اول SESSION_STRING را از Env پاک کنید."
         if not (cfg.api_id and cfg.phone):
             return "اول API_ID، API_HASH و ARCHIVE_PHONE را در Env بگذارید."
@@ -120,7 +127,8 @@ def register(bot, telebot, cfg, worker=None, login=None):
         except Exception as error:
             log.warning("delete: %s", type(error).__name__)
 
-    @bot.message_handler(commands=["login"], chat_types=["private"], func=lambda m: m.from_user.id in cfg.admin_ids)
+    @bot.message_handler(commands=["login"] if command == "login" else [command], chat_types=["private"],
+                         func=lambda m: m.chat.type == "private" and allowed(m.from_user.id))
     def begin(m):
         text = blocked()
         rows = []
@@ -137,11 +145,11 @@ def register(bot, telebot, cfg, worker=None, login=None):
                     text = f"❌ درخواست کد ناموفق بود: {type(error).__name__}"
         bot.send_message(m.chat.id, text, reply_markup=markup(rows) if rows else None)
 
-    @bot.callback_query_handler(func=lambda c: c.data.startswith("lg:"))
+    @bot.callback_query_handler(func=lambda c: (c.data or "").startswith(prefix))
     def press(c):
-        if c.from_user.id not in cfg.admin_ids or c.message is None or c.message.chat.type != "private":
+        if not allowed(c.from_user.id) or c.message is None or c.message.chat.type != "private":
             return bot.answer_callback_query(c.id, "فقط مدیر.", show_alert=True)
-        key, chat, message_id = c.data[3:], c.message.chat.id, c.message.message_id
+        key, chat, message_id = c.data[len(prefix):], c.message.chat.id, c.message.message_id
         note = None
         with login.lock:
             if key == "del":
@@ -150,7 +158,7 @@ def register(bot, telebot, cfg, worker=None, login=None):
                 login.close()
                 bot.edit_message_text("لغو شد.", chat, message_id)
             elif login.client is None:
-                note = "این ورود تمام شده؛ دوباره /login بزنید."
+                note = f"این ورود تمام شده؛ دوباره /{command} بزنید."
             elif key == "ok":
                 try:
                     session = login.submit()
@@ -165,7 +173,7 @@ def register(bot, telebot, cfg, worker=None, login=None):
                 else:
                     bot.edit_message_text("✅ وارد شد.", chat, message_id)
                     sent = bot.send_message(
-                        chat, f"این را در SESSION_STRING رندر بگذارید. دو دقیقهٔ دیگر پاک می‌شود:\n\n"
+                        chat, f"این را در {variable} رندر بگذارید. دو دقیقهٔ دیگر پاک می‌شود:\n\n"
                               f"<code>{session}</code>", parse_mode="HTML",
                         reply_markup=markup([[("🗑 کپی کردم، پاک کن", "lg:del")]]))
                     timer = threading.Timer(SHOW, delete, (chat, sent.message_id))
